@@ -20,6 +20,7 @@ export function newProject() {
       if (!path) return;
       await local("link", { cwd: path, project: made, create: false });
       toast("Ordner verbunden");
+      await load();
       close();
       goto(`#/p/${made}`);
     }), { icon: "folder" }) : "", button("Leute einladen", () => { close(); goto(`#/p/${made}`); invite(made); }, { icon: "invite" }), button("Zum Projekt", () => { close(); goto(`#/p/${made}`); }, { kind: "primary" }))]
