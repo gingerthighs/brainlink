@@ -1152,6 +1152,97 @@ impl Db {
         self.save_task(&task, 0, 0)
     }
 
+    /// Changes a task and tells those who should know. Returns the new messages.
+    pub fn change_task(
+        &self,
+        s: &Session,
+        id: i64,
+        state: Option<TaskState>,
+        assignee: Option<&str>,
+        note: Option<&str>,
+        by: &str,
+    ) -> Outcome<(Task, Vec<Message>)> {
+        let before = self.task(id)?;
+        let task = self.update_task(s, id, state, assignee, note, by)?;
+        // The change is saved. A message that fails must not look like a failed change.
+        let news = self.tell_about(s, &before, &task, note, by).unwrap_or_else(|Fail(_, problem)| {
+            eprintln!("nobody was told about task {id}: {problem}");
+            Vec::new()
+        });
+        Ok((task, news))
+    }
+
+    /// Whoever wrote a task hears when it is done or stuck. Whoever has it
+    /// hears what others do to it. Nobody hears of their own changes.
+    fn tell_about(
+        &self,
+        s: &Session,
+        before: &Task,
+        task: &Task,
+        note: Option<&str>,
+        by: &str,
+    ) -> Outcome<Vec<Message>> {
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        let moved = before.state != task.state;
+        let mut to = Vec::new();
+        if moved && matches!(task.state, TaskState::Done | TaskState::Blocked) {
+            to.push(task.by.as_str());
+        }
+        if let Some(a) = task.assignee.as_deref()
+            && (moved || note.is_some())
+            // An open task wakes its agent anyway.
+            && !(task.state == TaskState::Open && a.contains('/'))
+        {
+            to.push(a);
+        }
+        let what = format!("Aufgabe #{} „{}“", task.id, task.title);
+        let mut text = match task.state {
+            _ if !moved => format!("Neue Notiz an {what}"),
+            TaskState::Open => format!("{what} ist wieder offen"),
+            TaskState::Doing => format!("{what} ist in Arbeit"),
+            TaskState::Blocked => format!("{what} wartet"),
+            TaskState::Done => format!("{what} ist erledigt"),
+        };
+        match note {
+            Some(note) => {
+                text.push_str(":\n\n");
+                text.extend(note.chars().take(3000));
+                if note.chars().nth(3000).is_some() {
+                    text.push_str(" …");
+                }
+            }
+            None => text.push('.'),
+        }
+        let mut told = vec![by.to_string()];
+        let mut out = Vec::new();
+        for party in to {
+            let party = self.reachable(party)?;
+            if told.contains(&party) || !self.sees(rules::user_of(&party), &task.project)? {
+                continue;
+            }
+            let id: String = self.conn.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+            out.push(self.send(s, &id, by, &party, &text, &GitRef::default())?.0);
+            told.push(party);
+        }
+        Ok(out)
+    }
+
+    /// The agent itself, or its person once the session is over.
+    fn reachable(&self, party: &str) -> Outcome<String> {
+        let here = !party.contains('/') || self.agent(party).is_ok_and(|a| a.state != AgentState::Gone);
+        Ok(if here { party } else { rules::user_of(party) }.into())
+    }
+
+    /// Whether a user may still see a project.
+    fn sees(&self, user: &str, project: &str) -> Outcome<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE name = ?1 AND owner)
+                 OR EXISTS(SELECT 1 FROM members WHERE user = ?1 AND project = ?2)",
+            [user, project],
+            |r| r.get(0),
+        )?)
+    }
+
     fn save_task(&self, task: &Task, dealt: i64, tries: i64) -> Outcome<Task> {
         self.conn.execute(
             "UPDATE tasks SET state = ?2, assignee = ?3, body = ?4, updated = ?5, dealt = ?6, tries = ?7 WHERE id = ?1",
@@ -1537,6 +1628,48 @@ mod tests {
         let freed = db.deal(after(16)).unwrap().into_iter().find(|x| x.id == t.id).unwrap();
         assert!(freed.state == TaskState::Open && by(&freed).is_empty(), "{freed:?}");
         assert!(freed.body.contains("„Drei“ ist nicht mehr da"), "{freed:?}");
+    }
+
+    #[test]
+    fn people_and_agents_hear_about_their_tasks() {
+        let (mut db, anna, ben) = setup();
+        let git = GitRef::default();
+        db.register(&anna, "s1", "claude", "app", &git, Some("Eins"), None).unwrap();
+        db.register(&ben, "s2", "claude", "app", &git, Some("Zwei"), None).unwrap();
+        let (one, two) = ("anna/claude-1", "ben/claude-1");
+        let (open, doing, blocked, done) =
+            (Some(TaskState::Open), Some(TaskState::Doing), Some(TaskState::Blocked), Some(TaskState::Done));
+        let convs = |news: &[Message]| news.iter().map(|m| m.conv.clone()).collect::<Vec<_>>();
+
+        let t = db.add_task(&anna, "app", "Bauen", "", one, None, &git).unwrap();
+        assert!(db.change_task(&ben, t.id, doing, None, None, two).unwrap().1.is_empty(), "a start is no news");
+        assert!(db.change_task(&ben, t.id, None, None, Some("halb"), two).unwrap().1.is_empty());
+        let (_, news) = db.change_task(&ben, t.id, done, None, Some("Läuft."), two).unwrap();
+        assert_eq!(convs(&news), ["anna/claude-1|ben/claude-1"]);
+        assert_eq!((news[0].from.as_str(), news[0].body.as_str()), (two, "Aufgabe #1 „Bauen“ ist erledigt:\n\nLäuft."));
+        assert!(rules::wakes(&news[0].conv, &news[0].from, &news[0].mentions, one));
+        assert!(db.change_task(&ben, t.id, done, None, None, two).unwrap().1.is_empty(), "it was done already");
+
+        // A note from somebody else reaches the agent that has the task, even if it is stuck.
+        db.change_task(&ben, t.id, blocked, None, None, two).unwrap();
+        let (_, news) = db.change_task(&anna, t.id, None, None, Some("Nimm Plan B"), one).unwrap();
+        assert_eq!(convs(&news), ["anna/claude-1|ben/claude-1"]);
+        assert!(news[0].body.starts_with("Neue Notiz an Aufgabe #1") && news[0].body.ends_with("Nimm Plan B"));
+        // An open task wakes its agent without a message.
+        assert!(db.change_task(&anna, t.id, open, None, Some("weiter"), one).unwrap().1.is_empty());
+
+        // The session that wrote it is over, so its person hears it.
+        db.agent_state(&anna, one, AgentState::Gone, None, None, None).unwrap();
+        let (_, news) = db.change_task(&ben, t.id, blocked, None, None, two).unwrap();
+        assert_eq!(
+            (convs(&news), news[0].body.as_str()),
+            (vec!["anna|ben/claude-1".into()], "Aufgabe #1 „Bauen“ wartet.")
+        );
+
+        // Nobody hears of a project that was taken away from them.
+        let t = db.add_task(&ben, "app", "Alt", "", "ben", None, &git).unwrap();
+        db.conn.execute("DELETE FROM members WHERE user = 'ben'", []).unwrap();
+        assert!(db.change_task(&anna, t.id, done, None, None, "anna").unwrap().1.is_empty());
     }
 
     #[test]

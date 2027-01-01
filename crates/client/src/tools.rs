@@ -96,7 +96,7 @@ pub fn definitions() -> Value {
         ),
         tool(
             "task",
-            "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set 'doing' before you start, 'done' at the end, or 'blocked' with the reason if you need a person. Free tasks go to idle agents after a while; an assignee is woken.",
+            "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set 'doing' before you start, 'done' at the end, or 'blocked' with the reason if you need a person. Say in text what came out: whoever wrote the task gets it as a message, and a note on somebody's task reaches them too. Free tasks go to idle agents after a while; an assignee is woken.",
             json!({
                 "action": {"type": "string", "enum": ["list", "add", "update"]},
                 "id": {"type": "integer"},

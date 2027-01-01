@@ -1,6 +1,6 @@
 //! Connections, requests and live events.
 
-use crate::db::{Audience, Db, Fail, Session};
+use crate::db::{Audience, Db, Fail, Outcome, Session};
 use crate::{graph, load_key, new_invite};
 use anyhow::{Context, Result};
 use brainlink_proto::*;
@@ -162,6 +162,15 @@ impl Server {
 
     fn publish(&self, to: Audience, event: Event) {
         let _ = self.events.send((to, event));
+    }
+
+    fn publish_message(&self, message: Message) -> Outcome<()> {
+        let to = match rules::parse_conv(&message.conv)? {
+            rules::Conv::Group { project } => Audience::Project(project.into()),
+            rules::Conv::Private(a, b) => Audience::Users(rules::user_of(a).into(), rules::user_of(b).into()),
+        };
+        self.publish(to, Event::Message(message));
+        Ok(())
     }
 
     fn deal(&self) {
@@ -379,13 +388,7 @@ impl Server {
             Req::MsgSend { id, from, to, body, git } => {
                 let (message, fresh) = db.send(s, &id, &from, &to, &body, &git)?;
                 if fresh {
-                    let to = match rules::parse_conv(&message.conv)? {
-                        rules::Conv::Group { project } => project_event(project),
-                        rules::Conv::Private(a, b) => {
-                            Audience::Users(rules::user_of(a).into(), rules::user_of(b).into())
-                        }
-                    };
-                    self.publish(to, Event::Message(message.clone()));
+                    self.publish_message(message.clone())?;
                 }
                 Res::Message(message)
             }
@@ -402,8 +405,11 @@ impl Server {
                 Res::Task(task)
             }
             Req::TaskUpdate { id, state, assignee, note, by } => {
-                let task = db.update_task(s, id, state, assignee.as_deref(), note.as_deref(), &by)?;
+                let (task, news) = db.change_task(s, id, state, assignee.as_deref(), note.as_deref(), &by)?;
                 self.publish(project_event(&task.project), Event::Task(task.clone()));
+                for message in news {
+                    self.publish_message(message)?;
+                }
                 Res::Task(task)
             }
 
