@@ -1,0 +1,19 @@
+[package]
+name = "brainlink-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Invitation codes. Only the server and the background service need them.
+ticket = ["dep:data-encoding", "dep:iroh-base", "dep:postcard"]
+
+[dependencies]
+blake3.workspace = true
+data-encoding = { workspace = true, optional = true }
+iroh-base = { version = "1", optional = true }
+postcard = { version = "1", default-features = false, features = ["use-std"], optional = true }
+serde.workspace = true
+serde_json.workspace = true

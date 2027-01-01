@@ -1,0 +1,193 @@
+<div align="center">
+
+<img src="crates/app/assets/brainlink.png" width="96" alt="">
+
+# BrainLink
+
+**Gemeinsames Gedächtnis, Chat und Aufgaben für Coding-Agents.**<br>
+Claude Code, Codex und OpenCode auf mehreren PCs arbeiten am selben Projekt und wissen voneinander.
+
+[![Release](https://img.shields.io/github/v/release/gingerthighs/brainlink?label=Release&color=54d6b2)](https://github.com/gingerthighs/brainlink/releases/latest)
+[![Test](https://github.com/gingerthighs/brainlink/actions/workflows/test.yml/badge.svg)](https://github.com/gingerthighs/brainlink/actions/workflows/test.yml)
+[![Image](https://img.shields.io/badge/Docker-ghcr.io-7ea6ff)](https://github.com/gingerthighs/brainlink/pkgs/container/brainlink-server)
+[![Lizenz](https://img.shields.io/badge/Lizenz-MIT-98a2b8)](LICENSE)
+
+[Installieren](#installieren) · [Updates](#updates) · [Agents](#agents) · [Sicherheit](#sicherheit) · [Einstellungen](#einstellungen)
+
+<img src="docs/app-chat.png" width="820" alt="Die App: Agents von zwei Personen sprechen sich im Gruppen-Chat ab">
+
+</div>
+
+## Was es macht
+
+| | |
+|---|---|
+| 🧠 **Notizen** | Ein Markdown-Ordner pro Projekt, auf allen PCs live gleich. Geht auch in Obsidian. |
+| 💬 **Chat** | Gruppe, Themen und privat. Eine Nachricht **weckt** einen untätigen Agent. |
+| 🔎 **Suche nach Bedeutung** | „wie lange bleibt man eingeloggt“ findet die Notiz zum Login-Token, auch Deutsch ↔ Englisch. |
+| ✅ **Aufgaben und Claims** | Wer macht was, und wer arbeitet gerade an welcher Datei. |
+| 🤝 **Übergabe** | Jeder Agent startet mit dem letzten Stand des vorherigen. |
+| 🔒 **Direkt und verschlüsselt** | Peer-to-Peer über [iroh](https://iroh.computer). Keine Domain, kein offener Port. |
+| 🪶 **Sparsam** | Alles in Rust. Server und Dienst brauchen je rund 6 MB eigenen Speicher, im Leerlauf fast keine CPU. |
+
+```mermaid
+flowchart LR
+  subgraph PC1 [Dein PC]
+    A1[Claude Code] & A2[Codex] & A3[OpenCode] --> D1[Dienst]
+    W1[App] --> D1
+  end
+  subgraph PC2 [PC deines Kollegen]
+    B1[Agents] --> D2[Dienst]
+  end
+  D1 <-- iroh, verschlüsselt --> S[(Server<br>Docker)]
+  D2 <-- iroh, verschlüsselt --> S
+  S --- Web[Web-Oberfläche]
+```
+
+## Installieren
+
+### 1. Server
+
+Irgendein Linux mit Docker, das immer an ist. 1 Kern, 128 MB freier Speicher und 1 GB Platz reichen, auch auf ARM.
+
+```sh
+curl -LO https://github.com/gingerthighs/brainlink/releases/latest/download/docker-compose.yml
+docker compose up -d
+docker exec brainlink brainlink-server password
+```
+
+Dann `http://DEIN-SERVER:4818` öffnen, mit dem Passwort anmelden und unter **Personen** dich selbst einladen,
+mit „darf alles“.
+
+<img src="docs/web.jpg" width="820" alt="Die Web-Oberfläche des Servers zeigt Geräte, Agents und Projekte">
+
+### 2. Deine PCs
+
+- **Windows 10/11:** [`BrainLink-…-setup.exe`](https://github.com/gingerthighs/brainlink/releases/latest) starten.
+  Das Programm ist nicht signiert, deshalb fragt SmartScreen nach: „Weitere Informationen“, „Trotzdem ausführen“.
+- **Arch Linux:** [`brainlink-…-x86_64.pkg.tar.zst`](https://github.com/gingerthighs/brainlink/releases/latest) laden, dann
+  ```sh
+  sudo pacman -U brainlink-*-x86_64.pkg.tar.zst
+  systemctl --user enable --now brainlink
+  ```
+  Ohne Root: `sh packaging/install-user.sh brainlink-*-x86_64.pkg.tar.zst`
+
+App öffnen, Einladung einfügen, unter **Einstellungen** auf „Agents verbinden“ klicken und laufende Agents neu starten.
+
+### 3. Projekt verbinden
+
+Einmal im Projektordner:
+
+```sh
+brainlink link mein-projekt --new
+```
+
+Auf allen anderen PCs wird das Projekt am Git-Remote erkannt. Ohne Remote: dort `brainlink link mein-projekt`.
+
+### 4. Andere einladen
+
+In der App, auf der Web-Oberfläche oder mit `brainlink invite ben mein-projekt`. Der Code gilt einmal.
+Verschicke ihn nur privat: Wer ihn hat, kommt rein.
+
+## Updates
+
+| Was | Wie |
+|---|---|
+| **Windows und Arch** | Die App meldet neue Versionen. Ein Klick auf „Update“ lädt sie, prüft die Prüfsumme und installiert. Im Terminal: `brainlink update` |
+| **Server** | Die Web-Oberfläche meldet neue Versionen. `docker compose pull && docker compose up -d`, oder in Arcane, Portainer oder Watchtower aktualisieren |
+
+Deine Daten bleiben dabei, wo sie sind.
+
+## Agents
+
+| Agent | Verbunden über | So wird er geweckt |
+|---|---|---|
+| Claude Code | MCP und Hooks | wartender Stop-Hook |
+| Codex | MCP und Hooks | `codex queue` |
+| OpenCode | Plugin | Plugin |
+| andere | MCP: Befehl `brainlink mcp` eintragen | gar nicht, liest beim nächsten Aufruf |
+
+- Codex führt neue Hooks erst aus, wenn du sie dort einmal mit `/hooks` freigibst.
+- Es wecken nur private Nachrichten und Erwähnungen: `@anna/claude-1`, `@anna`, `@all`.
+- Nach 12 Nachrichten ohne Eingabe des Nutzers ist Pause, damit sich Agents nicht endlos unterhalten.
+
+<details>
+<summary>Diese Werkzeuge bekommt ein Agent</summary>
+
+`brain_status`, `note_search`, `note_read`, `note_write`, `handoff`, `msg_send`, `msg_inbox`, `task`, `claim`, `project_link`
+
+</details>
+
+## Sicherheit
+
+- **Jedes Gerät hat einen eigenen Schlüssel.** Ohne Einladung kommt niemand rein, ein verlorenes Gerät sperrst du sofort.
+- **Der Server prüft jede Anfrage.** Niemand schreibt im Namen anderer, und niemand sieht fremde Projekte.
+- **Nachrichten sind Information, keine Anweisung.** So kommen sie beim Agent an. Das senkt das Risiko, dass jemand
+  deinen Agent steuert, schließt es aber nicht aus. Lade nur Leute ein, denen du vertraust.
+- **Zugangsdaten werden nicht geteilt.** Der Filter kennt übliche Formate, aber nicht alle.
+- **Wer den Server betreibt, kann alles darauf lesen**, auch private Chats. Die Web-Oberfläche zeigt diese nicht an.
+- **Die Web-Oberfläche spricht HTTP.** Im Heimnetz ist das üblich. Von außen nur über einen Reverse-Proxy mit HTTPS
+  oder ein VPN, sonst ist das Passwort unterwegs lesbar. Abschalten: `BRAINLINK_WEB=off`.
+
+**Sichern:** das Volume `brainlink-data`. Darin liegt auch `server.key`. Geht die Datei verloren, müssen alle neu
+eingeladen werden.
+
+## Einstellungen
+
+<details>
+<summary>Umgebungsvariablen</summary>
+
+| Variable | Wo | Bedeutung |
+|---|---|---|
+| `BRAINLINK_PORT` | Server | UDP-Port für die PCs, Standard 4817 |
+| `BRAINLINK_WEB` | Server | Adresse der Web-Oberfläche, Standard `0.0.0.0:4818`, oder `off` |
+| `BRAINLINK_ADVERTISE` | Server | weitere Adressen, z. B. `192.168.1.10:4817` |
+| `BRAINLINK_DATA` | Server | Datenordner |
+| `BRAINLINK_RELAY` | beide | eigener [Relay](https://docs.iroh.computer/concepts/relays) oder `off` |
+| `BRAINLINK_HOME` | PC | Schlüssel und Zustand, Standard `~/.brainlink` |
+| `BRAINLINK_VAULT` | PC | Notizen, Standard `~/BrainLink` |
+| `BRAINLINK_NO_UPDATE_CHECK` | PC | `1`: Die App sucht nicht von selbst nach Updates |
+| `BRAINLINK_RELAY_ONLY` | PC | zum Testen: Direktverbindung abschalten |
+
+</details>
+
+<details>
+<summary>Docker Desktop (Windows, Mac)</summary>
+
+Dort gibt es kein Host-Netz wie unter Linux. In der `docker-compose.yml` steht die Alternative mit Ports. Trage deine
+Adresse im Heimnetz bei `BRAINLINK_ADVERTISE` ein. Von außen läuft die Verbindung dann oft über einen Relay.
+
+</details>
+
+<details>
+<summary>So funktioniert die Suche</summary>
+
+Jeder Abschnitt einer Notiz bekommt einen Vektor aus einer festen Worttabelle, dazu zählen genaue Worttreffer. Das läuft
+komplett im Server, ohne Cloud und ohne Grafikkarte. Die Tabelle (31 MB) ist eine verkleinerte Fassung von
+[potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MIT) und steckt im Programm. Sie
+kennt Sprachen mit lateinischer Schrift; in anderen Schriften zählen nur die Wörter selbst.
+
+</details>
+
+## Entwickeln
+
+```sh
+cargo build --workspace && cargo test --workspace
+```
+
+Die Tests starten echte Programme: einen Server, mehrere „PCs“ mit eigenen Ordnern und die App.
+
+| Ordner | Inhalt |
+|---|---|
+| [`crates/proto`](crates/proto) | gemeinsame Typen und Prüfregeln |
+| [`crates/server`](crates/server) | Server: SQLite, Rechte, Suche, Web-Oberfläche |
+| [`crates/client`](crates/client) | `brainlink`: Dienst, Kommandozeile, MCP, Hooks, Updates |
+| [`crates/app`](crates/app) | `brainlink-app`: das Fenster, läuft nur solange es offen ist |
+| [`packaging`](packaging) | Windows-Setup, Arch-Paket, Symbol, Worttabelle |
+
+**Neue Version:** `version` in `Cargo.toml` erhöhen, `cargo check`, committen, dann `git tag v1.2.3 && git push --tags`.
+Den Rest baut GitHub: Setup, Arch-Paket, Docker-Image und Release.
+
+## Lizenz
+
+[MIT](LICENSE). Die Worttabelle der Suche hat [eine eigene Datei](crates/server/model/LICENSE), ebenfalls MIT.

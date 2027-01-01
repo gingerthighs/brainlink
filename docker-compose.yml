@@ -1,0 +1,28 @@
+# Start:       docker compose up -d
+# Update:      docker compose pull && docker compose up -d
+# Password:    docker exec brainlink brainlink-server password
+# Web page:    http://THIS-HOST:4818
+services:
+  brainlink:
+    image: ghcr.io/gingerthighs/brainlink-server:latest
+    container_name: brainlink
+    restart: unless-stopped
+    # Direct connections need to see the real network of the host (Linux).
+    # On Docker Desktop, remove this line and use the two blocks below instead.
+    network_mode: host
+    # ports:
+    #   - "4817:4817/udp"
+    #   - "4818:4818"
+    # environment:
+    #   BRAINLINK_ADVERTISE: "192.168.1.10:4817"   # address of this PC in your network
+    volumes:
+      - brainlink-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging:
+      options: { max-size: "1m", max-file: "2" }
+
+volumes:
+  brainlink-data:

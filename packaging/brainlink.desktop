@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BrainLink
+Comment=Gemeinsames Gedächtnis und Chat für Coding-Agents
+Exec=brainlink-app
+Icon=brainlink
+Terminal=false
+Categories=Development;
+StartupWMClass=brainlink

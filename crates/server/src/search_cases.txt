@@ -1,0 +1,101 @@
+Notes (path | heading | text), questions and exact terms (text | expected note).
+
+[notes]
+decisions/auth.md | Anmeldung | Wir nutzen JWT mit kurzer Laufzeit. Das Refresh-Token gilt 30 Tage und liegt in einem HttpOnly-Cookie. Danach antwortet der Server mit 401.
+decisions/database.md | Datenbank | Postgres 16 statt SQLite, weil mehrere Prozesse gleichzeitig schreiben. Migrationen laufen mit sqlx beim Start.
+decisions/licence.md | Licence | The code is MIT. We do not accept GPL dependencies because the app is sold as closed source.
+findings/upload-bug.md | Upload bricht ab | Dateien über 2 GB schlagen fehl. Ursache: nginx client_max_body_size und ein 32-Bit-Zähler im Chunk-Code.
+findings/memory.md | Memory leak | The worker grows to 4 GB over night. The image cache never evicts entries. Fixed with an LRU limit of 500 items.
+findings/flaky-tests.md | Flaky tests | test_sync fails about once in twenty runs on CI. The clock of the runner jumps. Use a fake clock instead of sleeping.
+findings/wayland.md | Fenster unter Wayland | Mit Nvidia flackert das Fenster. Umgebungsvariable WEBKIT_DISABLE_DMABUF_RENDERER=1 hilft.
+guides/release.md | Neue Version veröffentlichen | Version in Cargo.toml erhöhen, Changelog schreiben, Tag pushen. Die CI baut dann Installer und Arch-Paket.
+guides/setup.md | Getting started | Install Rust and Node 22, run pnpm install, copy .env.example to .env and start the dev server with pnpm dev.
+guides/backup.md | Sicherung | Jede Nacht um drei kopiert ein Cronjob die Datenbank auf das NAS. Wiederherstellen: pg_restore mit dem letzten Dump.
+guides/style.md | Code style | Format with rustfmt and prettier. No unwrap outside of tests. Error messages are written for the user.
+design/colors.md | Farben | Die Hauptfarbe ist Petrol (#0f766e). Warnungen sind bernstein, Fehler rot. Dunkles Design ist der Standard.
+design/onboarding.md | First run | New users see three steps: pick a name, paste the invitation, connect the agents. No account and no e-mail needed.
+ops/hosting.md | Hosting | Der Server läuft auf einem Mini-PC im Keller. Strom etwa 6 Watt. Fernzugriff nur über WireGuard.
+ops/monitoring.md | Alerts | Grafana sends a message to Discord if the error rate is above two percent for five minutes.
+ops/costs.md | Kosten | Domain 12 Euro im Jahr, Objektspeicher 3 Euro im Monat. Die API von OpenAI kostet uns etwa 20 Euro monatlich.
+game/physics.md | Physik | Die Simulation rechnet mit festen 60 Schritten pro Sekunde, das Bild wird dazwischen interpoliert.
+game/levels.md | Level design | Each level needs one new mechanic. Playtesters quit when the first boss takes more than four attempts.
+game/netcode.md | Mehrspieler | Der Client sagt Bewegungen voraus, der Server korrigiert. Ab 200 ms Verzögerung springt die Figur sichtbar.
+team/meeting.md | Besprechung Dienstag | Ben übernimmt die Lokalisierung. Anna baut den Installer. Nächstes Treffen am Freitag um 18 Uhr.
+team/people.md | Who does what | Ben: backend and translations. Anna: desktop app and packaging. Ask Ben before you change the schema.
+security/keys.md | Schlüssel | Geheimnisse liegen im Passwortmanager, nie im Repository. Nach einem Leck sofort austauschen und Logs prüfen.
+security/rate-limit.md | Rate limiting | Ten requests per second for each address. Above that the gateway answers 429 and blocks for a minute.
+search/index.md | Volltextsuche | FTS5 mit entfernten Akzenten. Der Index wird in derselben Transaktion wie die Notiz aktualisiert.
+
+[questions]
+wie lange bleibt man eingeloggt | decisions/auth.md
+session expiry | decisions/auth.md
+when does a user have to sign in again | decisions/auth.md
+which SQL server do we use | decisions/database.md
+warum kein sqlite | decisions/database.md
+dürfen wir GPL Bibliotheken verwenden | decisions/licence.md
+open source Lizenz des Projekts | decisions/licence.md
+große Dateien hochladen geht nicht | findings/upload-bug.md
+large file transfer fails | findings/upload-bug.md
+Arbeitsspeicher läuft voll | findings/memory.md
+RAM usage keeps growing | findings/memory.md
+Tests schlagen manchmal zufällig fehl | findings/flaky-tests.md
+unreliable test suite | findings/flaky-tests.md
+screen flickers on linux | findings/wayland.md
+Grafikfehler mit Nvidia Karte | findings/wayland.md
+how do I publish a new version | guides/release.md
+Release bauen | guides/release.md
+Projekt lokal starten | guides/setup.md
+Entwicklungsumgebung einrichten | guides/setup.md
+restore data after a crash | guides/backup.md
+Daten wiederherstellen | guides/backup.md
+Formatierung vom Quellcode | guides/style.md
+coding conventions | guides/style.md
+what is our brand colour | design/colors.md
+dark mode | design/colors.md
+was sieht ein neuer Nutzer zuerst | design/onboarding.md
+registration without email | design/onboarding.md
+where is the server running | ops/hosting.md
+Stromverbrauch | ops/hosting.md
+VPN Zugang | ops/hosting.md
+Benachrichtigung bei vielen Fehlern | ops/monitoring.md
+how much do we pay per month | ops/costs.md
+monatliche Ausgaben | ops/costs.md
+frame rate of the simulation | game/physics.md
+Spieler geben beim ersten Endgegner auf | game/levels.md
+lag compensation in multiplayer | game/netcode.md
+Latenz im Online-Spiel | game/netcode.md
+next appointment | team/meeting.md
+wer kümmert sich um Übersetzungen | team/people.md
+leaked password what to do | security/keys.md
+API Key aus Versehen committet | security/keys.md
+zu viele Anfragen | security/rate-limit.md
+throttling | security/rate-limit.md
+how does the keyword index work | search/index.md
+
+[exact]
+pg_restore | guides/backup.md
+client_max_body_size | findings/upload-bug.md
+429 | security/rate-limit.md
+401 Antwort | decisions/auth.md
+DMABUF | findings/wayland.md
+#0f766e | design/colors.md
+sqlx | decisions/database.md
+WireGuard | ops/hosting.md
+test_sync | findings/flaky-tests.md
+LRU | findings/memory.md
+pnpm | guides/setup.md
+Grafana | ops/monitoring.md
+
+[unrelated]
+Bananenbrot Rezept
+xylophone
+football results yesterday
+Hund Katze Maus
+weather in Paris
+Gedicht über den Herbst
+quantum chromodynamics
+Steuererklärung Frist
+knitting pattern for socks
+Bundesliga Tabelle
+dinosaur fossils
+Urlaub auf Mallorca

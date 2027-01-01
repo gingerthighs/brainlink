@@ -1,0 +1,32 @@
+# Build with packaging/arch/build.sh, which creates the source archive.
+pkgname=brainlink
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Shared notes, chat and tasks for coding agents'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon' 'wayland' 'fontconfig')
+makedepends=('cargo')
+optdepends=('xdg-utils: open the notes folder from the app')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  cargo build --release --locked -p brainlink -p brainlink-app
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  cargo test --release --locked -p brainlink-proto
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  local out=${CARGO_TARGET_DIR:-target}/release
+  install -Dm755 -t "$pkgdir/usr/bin" "$out/brainlink" "$out/brainlink-app"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" packaging/brainlink.service
+  install -Dm644 -t "$pkgdir/usr/share/applications" packaging/brainlink.desktop
+  install -Dm644 crates/app/assets/brainlink.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/brainlink.png"
+}

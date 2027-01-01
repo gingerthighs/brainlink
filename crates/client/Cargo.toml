@@ -1,0 +1,36 @@
+[package]
+name = "brainlink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+brainlink-proto = { workspace = true, features = ["ticket"] }
+data-encoding.workspace = true
+diffy.workspace = true
+getrandom = "0.3"
+iroh.workspace = true
+notify = { version = "9", default-features = false }
+regex-lite = "0.1"
+# These three are part of iroh anyway.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+sha2 = "0.11"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"

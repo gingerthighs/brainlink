@@ -1,0 +1,11 @@
+[Unit]
+Description=BrainLink: shared notes and chat for coding agents
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/brainlink service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

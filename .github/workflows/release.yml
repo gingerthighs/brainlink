@@ -1,0 +1,107 @@
+# Pushing a tag such as v1.2.3 builds and publishes everything:
+# Windows installer, Arch package and the server image.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/brainlink-server
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: The tag has to match Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p brainlink -p brainlink-app
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DVersion=${{ needs.version.outputs.version }} packaging\windows\setup.iss'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  arch:
+    needs: version
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git cargo fontconfig libglvnd libxkbcommon wayland
+      - uses: actions/checkout@v7
+      - name: makepkg refuses to run as root
+        run: |
+          useradd -m builder
+          chown -R builder .
+          runuser -u builder -- sh packaging/arch/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  image:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build, start it once, publish
+        env:
+          TAG: ${{ needs.version.outputs.version }}-${{ matrix.arch }}
+        run: |
+          docker build --build-arg VERSION=${{ needs.version.outputs.version }} -t "$IMAGE:$TAG" .
+          docker run -d --name try --read-only --cap-drop ALL -v try:/data -p 4818:4818 "$IMAGE:$TAG"
+          for _ in $(seq 30); do docker exec try brainlink-server health && break; sleep 1; done
+          docker exec try brainlink-server invite --owner somebody | grep -q ^brain1
+          curl -fsS http://127.0.0.1:4818/ | grep -q BrainLink
+          docker push "$IMAGE:$TAG"
+
+  publish:
+    needs: [version, windows, arch, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: One image name for both processors
+        run: docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+      # Last, because installed programs look for the latest release.
+      - run: gh release create "$GITHUB_REF_NAME" --title "BrainLink $VERSION" --generate-notes files/* docker-compose.yml
+        env:
+          GH_TOKEN: ${{ github.token }}

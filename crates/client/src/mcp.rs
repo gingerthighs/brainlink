@@ -1,0 +1,126 @@
+//! `brainlink mcp`: a thin bridge between an agent (MCP over stdio) and the
+//! service. Agents start one per session, so it has no async runtime, no
+//! database and no network code running.
+
+use crate::{local, sys, tools};
+use anyhow::Result;
+use brainlink_proto::ipc::{Caller, Client, LocalReq, LocalRes};
+use brainlink_proto::rules;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex};
+
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+pub fn run(kind: Option<String>) -> Result<()> {
+    let cwd = std::env::current_dir()?.to_string_lossy().into_owned();
+    let ancestors = sys::ancestors();
+    let program = ancestors.first().and_then(|pid| sys::program(*pid));
+    let caller = Arc::new(Mutex::new(Caller { cwd, ancestors, program, ..Default::default() }));
+    let mut stdin = std::io::stdin().lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if stdin.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(id) = msg.get("id").cloned() else { continue };
+        let Some(method) = msg.get("method").and_then(Value::as_str) else { continue };
+        let params = msg.get("params").cloned().unwrap_or_default();
+        match method {
+            "initialize" => {
+                let client = params["clientInfo"]["name"].as_str().unwrap_or("agent");
+                let first = {
+                    let mut caller = caller.lock().unwrap();
+                    let first = caller.kind.is_empty();
+                    caller.kind = kind.clone().unwrap_or_else(|| kind_of(client));
+                    first
+                };
+                if first {
+                    let caller = caller.clone();
+                    std::thread::spawn(move || stay_attached(&caller));
+                }
+                let asked = params["protocolVersion"].as_str().unwrap_or("");
+                let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
+                reply(&id, json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "brainlink", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Shared memory, chat and tasks for all agents on this project. Start with brain_status if you have not seen a [BrainLink] briefing. Search notes before exploring; record decisions and a handoff.",
+                }))?;
+            }
+            "ping" => reply(&id, json!({}))?,
+            "tools/list" => reply(&id, json!({"tools": tools::definitions()}))?,
+            "tools/call" => {
+                let mut caller = caller.lock().unwrap().clone();
+                codex_session(&mut caller, &params["_meta"]);
+                // A waiting msg_inbox must not block the other tools.
+                std::thread::spawn(move || {
+                    let name = params["name"].as_str().unwrap_or("").to_string();
+                    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                    let (text, failed) = match local::call(&LocalReq::Tool { caller, name, args }) {
+                        Ok(LocalRes::Text { text }) => (text, false),
+                        Ok(_) => ("unexpected answer from the service".into(), true),
+                        Err(e) => (format!("{e:#}"), true),
+                    };
+                    let _ = reply(&id, json!({"content": [{"type": "text", "text": text}], "isError": failed}));
+                });
+            }
+            _ => send(&json!({
+                "jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}
+            }))?,
+        }
+    }
+}
+
+/// Codex says with every call which session it is for. One Codex process may
+/// serve several sessions in different folders.
+fn codex_session(caller: &mut Caller, meta: &Value) {
+    let turn = &meta["x-codex-turn-metadata"];
+    if let Some(id) = turn["session_id"].as_str().or(meta["threadId"].as_str()) {
+        caller.session = Some(id.to_string());
+        if let Some(mut folders) = turn["workspaces"].as_object().map(|w| w.keys()).filter(|k| k.len() == 1) {
+            caller.cwd = folders.next().cloned().unwrap_or_default();
+        }
+    }
+}
+
+/// `claude-code` → `claude`, `codex-mcp-client` → `codex`, others by name.
+fn kind_of(client: &str) -> String {
+    let client = client.to_lowercase();
+    for kind in ["claude", "codex", "opencode", "gemini", "cursor", "copilot"] {
+        if client.contains(kind) {
+            return kind.into();
+        }
+    }
+    let mut slug = rules::slug(&client).unwrap_or_else(|| "agent".into());
+    slug.truncate(20);
+    slug.trim_end_matches('-').to_string()
+}
+
+/// Holds a connection for as long as the agent lives. The service sees it
+/// close and marks the agent as gone, even after a crash.
+fn stay_attached(caller: &Mutex<Caller>) {
+    loop {
+        if let Ok(mut client) = Client::connect() {
+            let caller = caller.lock().unwrap().clone();
+            if client.send(&LocalReq::Attach { caller }).is_ok() {
+                while client.recv().is_ok() {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+}
+
+fn reply(id: &Value, result: Value) -> Result<()> {
+    send(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn send(msg: &Value) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, msg)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(())
+}
