@@ -316,6 +316,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.receive();
+        self.settings.keep_checking(&self.link);
         let Some(status) = &self.status else {
             egui::CentralPanel::default().show(ui, |ui| match &self.notice {
                 Some((text, _)) => hint(ui, "Kein Kontakt zum Dienst", text),

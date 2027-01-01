@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "brainlink"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "brainlink-proto",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "brainlink-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "brainlink-proto",
  "chrono",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "brainlink-proto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "brainlink-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "blake3",

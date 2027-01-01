@@ -3,6 +3,7 @@ use crate::{clock, theme::*};
 use brainlink_proto::ipc::{LocalReq, Status};
 use brainlink_proto::*;
 use eframe::egui::{self, Key, RichText, ScrollArea, TextEdit, Ui};
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Settings {
@@ -16,7 +17,10 @@ pub struct Settings {
     device_name: Option<String>,
     revoke: Option<String>,
     pub update: Update,
+    checked: Option<Instant>,
 }
+
+const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 #[derive(Default, PartialEq)]
 pub enum Update {
@@ -30,7 +34,16 @@ pub enum Update {
 }
 
 impl Settings {
+    /// Looks again from time to time if the window stays open for days.
+    pub fn keep_checking(&mut self, link: &Link) {
+        let idle = matches!(self.update, Update::Unknown | Update::Current);
+        if idle && self.checked.is_some_and(|at| at.elapsed() > CHECK_EVERY) {
+            self.check_update(link);
+        }
+    }
+
     pub fn check_update(&mut self, link: &Link) {
+        self.checked = Some(Instant::now());
         self.update = Update::Checking;
         link.run(For::UpdateCheck, &["update", "--check"]);
     }

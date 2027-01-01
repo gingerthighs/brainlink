@@ -26,13 +26,15 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  test:
+    needs: version
+    uses: ./.github/workflows/test.yml
+
   windows:
     needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p brainlink -p brainlink-app
       - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DVersion=${{ needs.version.outputs.version }} packaging\windows\setup.iss'
       - uses: actions/upload-artifact@v7
@@ -85,7 +87,7 @@ jobs:
           docker push "$IMAGE:$TAG"
 
   publish:
-    needs: [version, windows, arch, image]
+    needs: [version, test, windows, arch, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,6 +104,6 @@ jobs:
       - name: One image name for both processors
         run: docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
       # Last, because installed programs look for the latest release.
-      - run: gh release create "$GITHUB_REF_NAME" --title "BrainLink $VERSION" --generate-notes files/* docker-compose.yml
+      - run: gh release create "$GITHUB_REF_NAME" --title "BrainLink $VERSION" --generate-notes files/* docker-compose.yml packaging/install-user.sh
         env:
           GH_TOKEN: ${{ github.token }}

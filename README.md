@@ -70,7 +70,8 @@ mit „darf alles“.
   sudo pacman -U brainlink-*-x86_64.pkg.tar.zst
   systemctl --user enable --now brainlink
   ```
-  Ohne Root: `sh packaging/install-user.sh brainlink-*-x86_64.pkg.tar.zst`
+  Ohne Root: `install-user.sh` dazuladen, dann
+  `sh install-user.sh brainlink-*-x86_64.pkg.tar.zst`
 
 App öffnen, Einladung einfügen, unter **Einstellungen** auf „Agents verbinden“ klicken und laufende Agents neu starten.
 
