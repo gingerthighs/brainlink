@@ -3,7 +3,7 @@
 //! Every function takes the signed-in user and checks what that user may do,
 //! so the network code cannot forget a check.
 
-use crate::search;
+use crate::{graph, meaning, search};
 use brainlink_proto::{rules, *};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -308,19 +308,6 @@ impl Db {
         Ok(())
     }
 
-    /// Everybody with their owner flag, and the number of notes, messages and open tasks.
-    pub fn summary(&self) -> Outcome<(Vec<(String, bool)>, [i64; 3])> {
-        let mut stmt = self.conn.prepare_cached("SELECT name, owner FROM users ORDER BY name")?;
-        let users = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        let count = |sql: &str| self.conn.query_row(sql, [], |r| r.get(0));
-        let counts = [
-            count("SELECT count(*) FROM notes WHERE deleted = 0")?,
-            count("SELECT count(*) FROM messages")?,
-            count("SELECT count(*) FROM tasks WHERE state != 'done'")?,
-        ];
-        Ok((users, counts))
-    }
-
     pub fn add_keys(&self, s: &Session, project: &str, keys: &[String]) -> Outcome<()> {
         self.need(s, project, Access::Write)?;
         for key in keys.iter().take(20) {
@@ -351,6 +338,140 @@ impl Db {
             None => self.conn.execute("DELETE FROM members WHERE project = ?1 AND user = ?2", [project, user])?,
         };
         Ok(())
+    }
+
+    // --- overview ----------------------------------------------------------
+
+    /// Everybody the user may know about, with their devices.
+    pub fn people(&self, s: &Session) -> Outcome<Vec<(Person, Vec<String>)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT name, owner FROM users WHERE ?1 OR name = ?2 OR name IN (
+               SELECT user FROM members WHERE project IN (SELECT project FROM members WHERE user = ?2))
+             ORDER BY name",
+        )?;
+        let mut devices =
+            self.conn.prepare_cached("SELECT id, last_seen FROM devices WHERE revoked = 0 AND user = ?1")?;
+        let mut out = Vec::new();
+        for row in stmt.query_map(params![s.owner, s.user], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (name, owner): (String, bool) = row?;
+            let list: Vec<(String, i64)> =
+                devices.query_map([&name], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            let seen = list.iter().map(|d| d.1).max().unwrap_or(0);
+            out.push((Person { name, owner, online: false, seen }, list.into_iter().map(|d| d.0).collect()));
+        }
+        Ok(out)
+    }
+
+    pub fn beats(&self, s: &Session, zone: i32) -> Outcome<(Vec<Beat>, Vec<Moment>)> {
+        const DAY: i64 = 24 * 3_600_000;
+        const MOMENTS: usize = 40;
+        let zone = zone.clamp(-14 * 60, 14 * 60) as i64 * 60_000;
+        let first = (now_ms() + zone) / DAY - (PULSE_DAYS as i64 - 1);
+        let (mut beats, mut moments) = (Vec::new(), Vec::new());
+        for Project { id, .. } in self.projects(s)? {
+            let count = |sql: &str| self.conn.prepare_cached(sql)?.query_row([&id], |r| r.get::<_, u32>(0));
+            let mut beat = Beat {
+                notes: count("SELECT count(*) FROM notes WHERE project = ?1 AND deleted = 0")?,
+                messages: count("SELECT count(*) FROM messages WHERE conv = '#' || ?1 OR conv GLOB '#' || ?1 || '/*'")?,
+                tasks: [0; 4],
+                days: vec![0; PULSE_DAYS],
+                last: 0,
+                project: id.clone(),
+            };
+            let mut stmt =
+                self.conn.prepare_cached("SELECT state, count(*) FROM tasks WHERE project = ?1 GROUP BY state")?;
+            for row in stmt.query_map([&id], |r| Ok((from_word::<TaskState>(r.get(0)?)?, r.get(1)?)))? {
+                let (state, n): (TaskState, u32) = row?;
+                beat.tasks[state as usize] = n;
+            }
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT (at + ?3) / ?4, max(at), count(*) FROM (
+                   SELECT at FROM versions WHERE project = ?1 AND at >= ?2 UNION ALL
+                   SELECT at FROM messages WHERE at >= ?2 AND (conv = '#' || ?1 OR conv GLOB '#' || ?1 || '/*'))
+                 GROUP BY 1",
+            )?;
+            for row in
+                stmt.query_map(params![id, first * DAY - zone, zone, DAY], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            {
+                let (day, last, n): (i64, i64, u32) = row?;
+                beat.last = beat.last.max(last);
+                if let Some(slot) = beat.days.get_mut((day - first).max(0) as usize) {
+                    *slot = n;
+                }
+            }
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT v.at, v.by, n.path, v.rev = 1, v.deleted FROM versions v
+                 JOIN notes n ON n.project = v.project AND n.key = v.key
+                 WHERE v.project = ?1 ORDER BY v.at DESC LIMIT ?2",
+            )?;
+            for row in stmt.query_map(params![id, MOMENTS as i64], |r| {
+                let what = What::Note { path: r.get(2)?, new: r.get(3)?, deleted: r.get(4)? };
+                Ok(Moment { project: id.clone(), at: r.get(0)?, by: r.get(1)?, what })
+            })? {
+                moments.push(row?);
+            }
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT updated, coalesce(assignee, by), id, title, state FROM tasks
+                 WHERE project = ?1 ORDER BY updated DESC LIMIT ?2",
+            )?;
+            for row in stmt.query_map(params![id, MOMENTS as i64], |r| {
+                let what = What::Task { id: r.get(2)?, title: r.get(3)?, state: from_word(r.get(4)?)? };
+                Ok(Moment { project: id.clone(), at: r.get(0)?, by: r.get(1)?, what })
+            })? {
+                let moment = row?;
+                beat.last = beat.last.max(moment.at);
+                moments.push(moment);
+            }
+            beats.push(beat);
+        }
+        moments.sort_by_key(|m| std::cmp::Reverse(m.at));
+        moments.truncate(MOMENTS);
+        Ok((beats, moments))
+    }
+
+    /// The notes of one or all projects, ready for [`graph::build`].
+    pub fn graph(&self, s: &Session, project: Option<&str>) -> Outcome<Vec<graph::Source>> {
+        let projects = match project {
+            Some(id) => {
+                self.need(s, id, Access::Read)?;
+                vec![id.to_string()]
+            }
+            None => self.projects(s)?.into_iter().map(|p| p.id).collect(),
+        };
+        let mut out = Vec::new();
+        for project in projects {
+            let mut vectors = std::collections::HashMap::<String, [f32; meaning::DIMS]>::new();
+            let mut stmt = self.conn.prepare_cached("SELECT key, vector FROM chunks WHERE project = ?1")?;
+            let mut rows = stmt.query([&project])?;
+            while let Some(row) = rows.next()? {
+                let sum = vectors.entry(row.get(0)?).or_insert([0.0; meaning::DIMS]);
+                if let rusqlite::types::ValueRef::Blob(vector) = row.get_ref(1)? {
+                    sum.iter_mut().zip(vector).for_each(|(s, &v)| *s += v as i8 as f32);
+                }
+            }
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT n.key, n.path, n.updated, n.by, v.content,
+                   (SELECT min(o.at) FROM versions o WHERE o.project = n.project AND o.key = n.key)
+                 FROM notes n JOIN versions v ON v.project = n.project AND v.key = n.key AND v.rev = n.rev
+                 WHERE n.project = ?1 AND n.deleted = 0 ORDER BY n.key",
+            )?;
+            for row in stmt.query_map([&project], |r| {
+                let (key, path, content): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(4)?);
+                let node = GraphNode {
+                    title: graph::title(&path, &content),
+                    words: content.split_whitespace().count() as u32,
+                    created: r.get(5)?,
+                    updated: r.get(2)?,
+                    by: r.get(3)?,
+                    project: project.clone(),
+                    path,
+                };
+                Ok(graph::Source { node, content, vector: vectors.remove(&key).unwrap_or([0.0; meaning::DIMS]) })
+            })? {
+                out.push(row?);
+            }
+        }
+        Ok(out)
     }
 
     // --- notes -------------------------------------------------------------
@@ -747,6 +868,21 @@ impl Db {
         Ok(list)
     }
 
+    pub fn chats(&self, s: &Session) -> Outcome<Vec<Message>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT seq, id, conv, sender, body, at, mentions, git FROM messages
+             WHERE seq IN (SELECT max(seq) FROM messages GROUP BY conv) ORDER BY seq",
+        )?;
+        let mut out = Vec::new();
+        for m in stmt.query_map([], Self::message_row)? {
+            let m = m?;
+            if self.may_read_conv(s, &m.conv)? {
+                out.push(m);
+            }
+        }
+        Ok(out)
+    }
+
     // --- tasks -------------------------------------------------------------
 
     const TASK: &str = "SELECT id, project, title, body, state, assignee, by, updated, git FROM tasks";
@@ -1062,6 +1198,39 @@ mod tests {
         assert_eq!(code(db.update_task(&ben, t.id, doing, None, None, "ben")), ErrorCode::Conflict);
         let t = db.update_task(&ben, t.id, Some(TaskState::Done), None, Some("finished"), "ben").unwrap();
         assert!(t.state == TaskState::Done && t.body.contains("[ben] finished"));
+    }
+
+    #[test]
+    fn the_overview_counts_only_what_the_user_may_see() {
+        let (mut db, anna, ben) = setup();
+        let git = GitRef::default();
+        db.create_project(&ben, "geheim", "Geheim", &[]).unwrap();
+        db.put_note(&ben, "geheim", "a.md", 0, "x", "ben", &git).unwrap().unwrap();
+        db.put_note(&anna, "app", "a.md", 0, "siehe b.md", "anna/claude-1", &git).unwrap().unwrap();
+        db.put_note(&anna, "app", "b.md", 0, "eins", "anna", &git).unwrap().unwrap();
+        db.put_note(&anna, "app", "b.md", 1, "# Zwei\nzwei drei", "anna", &git).unwrap().unwrap();
+        db.send(&anna, "m1", "anna", "#app/ui", "hallo", &git).unwrap();
+        db.add_task(&anna, "app", "Bauen", "", "anna", None, &git).unwrap();
+
+        let stranger = Session { device: "x".into(), device_name: "x".into(), user: "carl".into(), owner: false };
+        let (beats, moments) = db.beats(&stranger, 0).unwrap();
+        assert!(beats.is_empty() && moments.is_empty());
+        assert!(db.people(&stranger).unwrap().is_empty());
+        assert!(db.chats(&stranger).unwrap().is_empty() && db.chats(&ben).unwrap().len() == 1);
+        assert!(db.graph(&stranger, None).unwrap().is_empty());
+        assert_eq!(code(db.graph(&stranger, Some("app"))), ErrorCode::NotFound);
+
+        let (beats, moments) = db.beats(&anna, 120).unwrap();
+        let app = beats.iter().find(|b| b.project == "app").unwrap();
+        assert_eq!((app.notes, app.messages, app.tasks), (2, 1, [1, 0, 0, 0]));
+        assert_eq!((app.days.len(), app.days[PULSE_DAYS - 1]), (PULSE_DAYS, 4));
+        let of_app: Vec<_> = moments.iter().filter(|m| m.project == "app").map(|m| &m.what).collect();
+        assert!(of_app.contains(&&What::Note { path: "b.md".into(), new: false, deleted: false }));
+        assert!(of_app.contains(&&What::Task { id: 1, title: "Bauen".into(), state: TaskState::Open }));
+
+        let graph = graph::build(db.graph(&anna, Some("app")).unwrap());
+        assert_eq!((graph.nodes.len(), graph.links.len()), (2, 1));
+        assert_eq!((graph.nodes[1].title.as_str(), graph.nodes[1].words), ("Zwei", 4));
     }
 
     #[test]

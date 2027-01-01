@@ -75,6 +75,8 @@ fn run(args: &[&str]) -> Result<()> {
             };
             println!("This folder belongs to project '{text}' now.");
         }
+        // For the app: which agents are here, and which are connected.
+        ["setup", "--list"] => setup::list(),
         ["setup", rest @ ..] => {
             let wanted: Vec<&str> = rest.iter().filter(|a| !a.starts_with("--")).copied().collect();
             setup::run(&wanted, rest.contains(&"--remove"))?;

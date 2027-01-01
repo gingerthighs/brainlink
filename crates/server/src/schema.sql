@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS versions (
   PRIMARY KEY (project, key, rev)
 ) STRICT;
 
+CREATE INDEX IF NOT EXISTS versions_at ON versions(project, at);
+
 CREATE TABLE IF NOT EXISTS chunks (
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL,

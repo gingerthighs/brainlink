@@ -1,127 +1,34 @@
-//! Talks to the background service without ever blocking the window.
+//! The way to the background service and to the command line program.
 
-use brainlink_proto::ipc::{Client, LocalReq, LocalRes};
-use brainlink_proto::{Req, Res};
-use eframe::egui::Context;
-use std::path::PathBuf;
+use brainlink_proto::Res;
+use brainlink_proto::ipc::{Client, LocalReq, LocalRes, Status};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
 
-/// What an answer is for.
-#[derive(Debug, Clone, PartialEq)]
-pub enum For {
-    Status,
-    Chats,
-    History(String),
-    Agents,
-    Tasks(String),
-    Hits(String),
-    Versions(String),
-    Version(String),
-    Devices,
-    Invite,
-    Sent,
-    /// Reload tasks, projects and so on afterwards.
-    Change,
-    Join,
-    Setup,
-    /// The new version and its page, or nothing.
-    UpdateCheck,
-    Update,
-    /// Something changed on the server or in the connection.
-    Live,
-}
-
-pub struct Link {
-    jobs: Sender<(For, LocalReq)>,
-    answers: Receiver<(For, LocalRes)>,
-    results: Sender<(For, LocalRes)>,
-    ctx: Context,
-}
-
-impl Link {
-    pub fn new(ctx: &Context) -> Self {
-        let (jobs, todo) = channel::<(For, LocalReq)>();
-        let (results, answers) = channel();
-        let (out, window) = (results.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let mut client = None;
-            for (what, req) in todo {
-                let res = call(&mut client, &req).unwrap_or_else(|message| LocalRes::Error { message });
-                if out.send((what, res)).is_err() {
-                    return;
-                }
-                window.request_repaint();
-            }
-        });
-        let (out, window) = (results.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            loop {
-                if let Ok(mut client) = Client::connect()
-                    && client.send(&LocalReq::Watch).is_ok()
-                {
-                    while let Ok(res) = client.recv() {
-                        if out.send((For::Live, res)).is_err() {
-                            return;
-                        }
-                        window.request_repaint();
-                    }
-                }
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        });
-        Self { jobs, answers, results, ctx: ctx.clone() }
-    }
-
-    pub fn close(&self) {
-        self.ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-    }
-
-    pub fn ask(&self, what: For, req: LocalReq) {
-        let _ = self.jobs.send((what, req));
-    }
-
-    pub fn remote(&self, what: For, req: Req) {
-        self.ask(what, LocalReq::Remote { req });
-    }
-
-    pub fn next(&self) -> Option<(For, LocalRes)> {
-        // Unpack server answers, so the views handle one kind of error only.
-        Some(match self.answers.try_recv().ok()? {
-            (what, LocalRes::Remote { res: Res::Error { message, .. } }) => (what, LocalRes::Error { message }),
-            other => other,
-        })
-    }
-
-    /// Runs the command line program and reports its output.
-    pub fn run(&self, what: For, args: &'static [&'static str]) {
-        let (out, window) = (self.results.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
-            let res = match command().args(args).stdin(Stdio::null()).output() {
-                Ok(o) if o.status.success() => LocalRes::Text { text: text(&o.stdout) },
-                Ok(o) => LocalRes::Error { message: text(&o.stderr) },
-                Err(e) => LocalRes::Error { message: e.to_string() },
-            };
-            let _ = out.send((what, res));
-            window.request_repaint();
-        });
-    }
-}
-
-fn call(client: &mut Option<Client>, req: &LocalReq) -> Result<LocalRes, String> {
+/// Asks the service, and starts it if it does not run. Errors of the server
+/// come back as errors too.
+pub fn call(client: &mut Option<Client>, req: &LocalReq) -> Result<LocalRes, String> {
     for _ in 0..2 {
         if client.is_none() {
             *client = Some(connect()?);
         }
         match client.as_mut().map(|c| c.call(req)) {
+            Some(Ok(LocalRes::Error { message } | LocalRes::Remote { res: Res::Error { message, .. } })) => {
+                return Err(message);
+            }
             Some(Ok(res)) => return Ok(res),
             // The service was restarted. Connect again and repeat once.
             _ => *client = None,
         }
     }
     Err("Der Hintergrunddienst antwortet nicht.".into())
+}
+
+pub fn status(client: &mut Option<Client>) -> Result<Status, String> {
+    match call(client, &LocalReq::Status)? {
+        LocalRes::Status(status) => Ok(status),
+        _ => Err("Der Hintergrunddienst antwortet nicht.".into()),
+    }
 }
 
 fn connect() -> Result<Client, String> {
@@ -135,6 +42,16 @@ fn connect() -> Result<Client, String> {
 
 pub fn start_service() {
     let _ = connect();
+}
+
+/// Runs the command line program and returns what it prints.
+pub fn run(args: &[&str]) -> Result<String, String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+    match command().args(args).stdin(Stdio::null()).output() {
+        Ok(o) if o.status.success() => Ok(text(&o.stdout)),
+        Ok(o) => Err(text(&o.stderr)),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// The command line program lies next to this one, or in the search path.
@@ -160,7 +77,31 @@ pub fn restart() {
     }
 }
 
-pub fn open(path: &std::path::Path) {
-    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
-    let _ = Command::new(program).arg(path).spawn();
+/// Opens a folder in the file manager, or the folder of a file.
+pub fn show(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let text = path.to_string_lossy().replace('/', "\\");
+        // Explorer has its own idea of quoting. A path cannot contain quotes.
+        let arg = if path.is_dir() { format!("\"{text}\"") } else { format!("/select,\"{text}\"") };
+        let _ = Command::new("explorer").raw_arg(arg).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+        let _ = Command::new("xdg-open").arg(folder).spawn();
+    }
+}
+
+/// Opens a web page in the browser of the user, and nothing but web pages.
+pub fn browse(url: &str) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    let mut cmd = if cfg!(windows) { Command::new("rundll32") } else { Command::new("xdg-open") };
+    if cfg!(windows) {
+        cmd.arg("url.dll,FileProtocolHandler");
+    }
+    let _ = cmd.arg(url).spawn();
 }

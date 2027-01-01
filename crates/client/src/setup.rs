@@ -42,6 +42,28 @@ pub fn run(wanted: &[&str], remove: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn list() {
+    for agent in AGENTS {
+        println!("{agent} {}", state(agent, &config_dir(agent)));
+    }
+}
+
+fn state(agent: &str, dir: &Path) -> &'static str {
+    let (file, sign) = match agent {
+        "claude" => ("settings.json", " hook claude "),
+        "codex" => ("config.toml", BEGIN),
+        _ => ("plugins/brainlink.js", "brainlink"),
+    };
+    let connected = std::fs::read_to_string(dir.join(file)).is_ok_and(|text| text.contains(sign));
+    if connected {
+        "connected"
+    } else if dir.is_dir() {
+        "found"
+    } else {
+        "missing"
+    }
+}
+
 fn config_dir(agent: &str) -> PathBuf {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = ipc::user_home();
@@ -260,6 +282,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), text);
         assert_eq!(std::fs::read_to_string(backup(&theirs)).unwrap(), text);
         assert!(!ours.exists());
+    }
+
+    #[test]
+    fn the_app_learns_which_agents_are_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Path::new("/usr/bin/brainlink");
+        assert_eq!(state("codex", &dir.path().join("nothing")), "missing");
+        for agent in ["codex", "opencode"] {
+            let run = if agent == "codex" { codex } else { opencode };
+            let dir = dir.path().join(agent);
+            std::fs::create_dir_all(&dir).unwrap();
+            assert_eq!(state(agent, &dir), "found");
+            run(&dir, exe, false).unwrap();
+            assert_eq!(state(agent, &dir), "connected");
+            run(&dir, exe, true).unwrap();
+            assert_eq!(state(agent, &dir), "found");
+        }
+        // Its other file lies outside of the folder, so only this one here.
+        let file = dir.path().join("settings.json");
+        let hooks = json!({"Stop": [{"hooks": [{"command": command(exe, "hook claude wait")}]}]});
+        edit_json(&file, |root| merge_hooks(root, &hooks, false)).unwrap();
+        assert_eq!(state("claude", dir.path()), "connected");
     }
 
     #[test]

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/server", "crates/client", "crates/app"]
+members = ["crates/proto", "crates/ui", "crates/server", "crates/client", "crates/app"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 repository = "https://github.com/gingerthighs/brainlink"
 edition = "2024"
 license = "MIT"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 brainlink-proto = { path = "crates/proto" }
+brainlink-ui = { path = "crates/ui" }
 anyhow = "1"
 blake3 = { version = "1", default-features = false }
 data-encoding = "2"

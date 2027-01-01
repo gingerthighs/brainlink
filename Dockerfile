@@ -5,7 +5,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # The app and the client are not needed here.
-RUN sed -i 's/^members = .*/members = ["crates\/proto", "crates\/server"]/' Cargo.toml
+RUN sed -i 's/^members = .*/members = ["crates\/proto", "crates\/ui", "crates\/server"]/' Cargo.toml
 RUN cargo build --release -p brainlink-server && cp target/release/brainlink-server / && mkdir /data
 
 FROM scratch

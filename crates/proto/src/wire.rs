@@ -178,6 +178,8 @@ pub enum Req {
         before: Option<i64>,
         limit: u32,
     },
+    /// The newest message of every chat.
+    Chats,
 
     TaskList {
         project: String,
@@ -214,6 +216,16 @@ pub enum Req {
     },
     ClaimList {
         project: String,
+    },
+
+    /// What goes on in all projects, for people. `zone` is the distance to UTC
+    /// in minutes, so that a day starts when it does for the reader.
+    Pulse {
+        zone: i32,
+    },
+    /// The notes of one or all projects and how they are connected.
+    Graph {
+        project: Option<String>,
     },
 }
 
@@ -275,6 +287,8 @@ pub enum Res {
         granted: bool,
         claims: Vec<Claim>,
     },
+    Pulse(Pulse),
+    Graph(Graph),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,4 +434,79 @@ pub struct Claim {
     pub expires: i64,
     #[serde(default)]
     pub git: GitRef,
+}
+
+/// Days covered by [`Beat::days`].
+pub const PULSE_DAYS: usize = 21;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pulse {
+    pub people: Vec<Person>,
+    pub projects: Vec<Beat>,
+    /// Newest first.
+    pub moments: Vec<Moment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    pub owner: bool,
+    pub online: bool,
+    pub seen: i64,
+}
+
+/// A project in numbers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Beat {
+    pub project: String,
+    pub notes: u32,
+    pub messages: u32,
+    /// Open, doing, blocked, done.
+    pub tasks: [u32; 4],
+    /// Changed notes and messages per day, today last.
+    pub days: Vec<u32>,
+    pub last: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Moment {
+    pub project: String,
+    pub at: i64,
+    pub by: String,
+    #[serde(flatten)]
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum What {
+    Note { path: String, new: bool, deleted: bool },
+    Task { id: i64, title: String, state: TaskState },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Graph {
+    pub nodes: Vec<GraphNode>,
+    pub links: Vec<GraphLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphNode {
+    pub project: String,
+    pub path: String,
+    pub title: String,
+    pub words: u32,
+    pub created: i64,
+    pub updated: i64,
+    pub by: String,
+}
+
+/// Positions in [`Graph::nodes`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphLink {
+    pub a: u32,
+    pub b: u32,
+    /// Set if the notes do not mention each other but are about the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<f32>,
 }

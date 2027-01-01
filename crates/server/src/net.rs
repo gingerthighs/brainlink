@@ -1,7 +1,7 @@
 //! Connections, requests and live events.
 
 use crate::db::{Audience, Db, Fail, Session};
-use crate::{load_key, new_invite};
+use crate::{graph, load_key, new_invite};
 use anyhow::{Context, Result};
 use brainlink_proto::*;
 use iroh::endpoint::{Connection, Endpoint, RecvStream, SendStream, presets};
@@ -19,7 +19,7 @@ pub struct Server {
     pub data: PathBuf,
     pub started: std::time::Instant,
     db: Mutex<Db>,
-    events: broadcast::Sender<(Audience, Event)>,
+    pub events: broadcast::Sender<(Audience, Event)>,
     /// Open event streams per device. A device is online while it has one.
     online: Mutex<HashMap<String, usize>>,
 }
@@ -374,6 +374,7 @@ impl Server {
             Req::MsgHistory { conv, before, limit } => {
                 Res::Messages { messages: db.messages(s, &conv, before, limit)? }
             }
+            Req::Chats => Res::Messages { messages: db.chats(s)? },
 
             Req::TaskList { project, include_done } => Res::Tasks { tasks: db.tasks(s, &project, include_done)? },
             Req::TaskAdd { project, title, body, by, assignee, git } => {
@@ -400,6 +401,23 @@ impl Server {
                 Res::Ok
             }
             Req::ClaimList { project } => Res::Claims { granted: true, claims: db.claims(s, &project)? },
+
+            Req::Pulse { zone } => {
+                let (projects, moments) = db.beats(s, zone)?;
+                let people = db.people(s)?;
+                let online = self.online.lock().unwrap_or_else(|e| e.into_inner());
+                let people = people.into_iter().map(|(person, devices)| Person {
+                    online: devices.iter().any(|d| online.contains_key(d)),
+                    ..person
+                });
+                Res::Pulse(Pulse { people: people.collect(), projects, moments })
+            }
+            Req::Graph { project } => {
+                let notes = db.graph(s, project.as_deref())?;
+                // Comparing the notes takes a moment, and needs no database.
+                drop(db);
+                Res::Graph(graph::build(notes))
+            }
         })
     }
 }

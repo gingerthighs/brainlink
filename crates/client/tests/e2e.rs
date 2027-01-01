@@ -76,9 +76,23 @@ impl Server {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         write!(stream, "{head}\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len())
             .unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        // Fonts are no text.
+        let answer = String::from_utf8_lossy(&answer).into_owned();
         (answer.split(' ').nth(1).unwrap().parse().unwrap(), answer)
+    }
+    /// Everything that happens from now on, one event per line.
+    fn live(&self, token: &str) -> impl BufRead {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(stream, "POST /live HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains(" 200 "), "{line}");
+        reader
     }
     fn api(&self, token: &str, req: Value) -> (u16, Value) {
         let (status, answer) =
@@ -294,24 +308,46 @@ fn the_web_page_manages_the_server() {
     assert!(status == 200 && page.contains("default-src 'none'"), "{page}");
     assert_eq!(server.http("GET /server.key HTTP/1.1", "").0, 404);
     for token in ["", "00", &"0".repeat(64)] {
-        for op in ["overview", "project_list", "device_list"] {
+        for op in ["server", "pulse", "graph", "project_list", "device_list"] {
             assert_eq!(server.api(token, json!({"op": op})).0, 401);
         }
     }
+    assert_eq!(server.http("POST /live HTTP/1.1\r\nAuthorization: Bearer 00", "").0, 401);
     assert_eq!(server.api("", json!({"op": "login", "password": "wrong password"})).0, 401);
     let password = server.run(&["password"]);
     let (status, answer) = server.api("", json!({"op": "login", "password": password}));
     assert_eq!(status, 200);
     let token = answer["token"].as_str().unwrap();
 
-    let (_, overview) = server.api(token, json!({"op": "overview"}));
-    assert_eq!((overview["notes"].as_i64(), overview["users"].as_array().unwrap().len()), (Some(1), 2), "{overview}");
+    for file in ["/style.css", "/js/main.js", "/fonts/figtree.woff2"] {
+        assert_eq!(server.http(&format!("GET {file} HTTP/1.1"), "").0, 200);
+    }
+    let about = server.api(token, json!({"op": "server"})).1;
+    assert!(about["version"] == env!("CARGO_PKG_VERSION") && about["bytes"].as_u64() > Some(0), "{about}");
+    let pulse = server.api(token, json!({"op": "pulse", "zone": 60})).1;
+    assert_eq!((pulse["people"].as_array().unwrap().len(), &pulse["projects"][0]["notes"]), (2, &json!(1)), "{pulse}");
+    let graph = server.api(token, json!({"op": "graph", "project": null})).1;
+    assert_eq!(graph["nodes"][0]["title"], "Plan", "{graph}");
     let (_, note) = server.api(token, json!({"op": "note_get", "project": "app", "path": "plan.md", "rev": null}));
     assert!(note["content"].as_str().unwrap().contains("Ship it"));
     let history = |conv: &str| json!({"op": "msg_history", "conv": conv, "before": null, "limit": 10});
     until("message", || server.api(token, history("#app")).1.to_string().contains("hello everybody").then_some(()));
     // Private chats stay private, and the page cannot speak for anybody.
     assert_eq!(server.api(token, history("anna|ben")).0, 400);
+    until("newest messages", || {
+        server.api(token, json!({"op": "chats"})).1.to_string().contains("hello everybody").then_some(())
+    });
+    assert!(!server.api(token, json!({"op": "chats"})).1.to_string().contains("secret"));
+    // The same goes for what the page hears while it is open.
+    let mut live = server.live(token);
+    anna.run(&["send", "ben", "another secret"]);
+    anna.run(&["send", "#app", "good news"]);
+    let mut line = String::new();
+    while !line.contains("good news") {
+        line.clear();
+        assert!(live.read_line(&mut line).unwrap() > 0, "the stream ended");
+        assert!(!line.contains("secret"), "{line}");
+    }
     let forged = json!({"op": "msg_send", "id": "1", "from": "anna", "to": "#app", "body": "x", "git": {}});
     assert_eq!(server.api(token, forged).0, 400);
     for bad in [json!({"op": "subscribe"}), json!({"op": "join", "code": "x", "device": "x"}), json!([1])] {
@@ -336,7 +372,7 @@ fn the_web_page_manages_the_server() {
     Pc::new(dir.path(), "eve-pc", &code);
 
     server.run(&["password", "a new password"]);
-    assert_eq!(server.api(token, json!({"op": "overview"})).0, 401);
+    assert_eq!(server.api(token, json!({"op": "server"})).0, 401);
     for _ in 0..12 {
         server.api("", json!({"op": "login", "password": "guess"}));
     }

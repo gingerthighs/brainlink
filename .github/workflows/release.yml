@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm --needed git cargo fontconfig libglvnd libxkbcommon wayland
+      - run: pacman -Syu --noconfirm --needed git cargo gtk3 webkit2gtk-4.1
       - uses: actions/checkout@v7
       - name: makepkg refuses to run as root
         run: |

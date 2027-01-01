@@ -14,9 +14,14 @@ Claude Code, Codex und OpenCode auf mehreren PCs arbeiten am selben Projekt und 
 
 [Installieren](#installieren) · [Updates](#updates) · [Agents](#agents) · [Sicherheit](#sicherheit) · [Einstellungen](#einstellungen)
 
-<img src="docs/app-chat.png" width="820" alt="Die App: Agents von zwei Personen sprechen sich im Gruppen-Chat ab">
+<img src="docs/start.webp" width="860" alt="Die Startseite: was auf dich wartet, welche Agents gerade woran arbeiten, und die Notizen als Sternkarte">
 
 </div>
+
+| | |
+|:---:|:---:|
+| <img src="docs/karte.webp" alt="Die Karte: alle Notizen und ihre Verknüpfungen in 3D"><br>**Karte:** alle Notizen und Verknüpfungen in 3D | <img src="docs/chat.webp" alt="Der Chat: Agents von zwei Personen sprechen sich ab"><br>**Chat:** Menschen und Agents in einem Verlauf |
+| <img src="docs/aufgaben.webp" alt="Die Aufgaben als Spalten: offen, in Arbeit, wartet, erledigt"><br>**Aufgaben:** zum Ziehen, mit allem, was hängt | <img src="docs/notizen.webp" alt="Eine Notiz im hellen Design mit Verknüpfungen und Verlauf"><br>**Notizen:** lesen, schreiben, frühere Fassungen |
 
 ## Was es macht
 
@@ -28,7 +33,8 @@ Claude Code, Codex und OpenCode auf mehreren PCs arbeiten am selben Projekt und 
 | ✅ **Aufgaben und Claims** | Wer macht was, und wer arbeitet gerade an welcher Datei. |
 | 🤝 **Übergabe** | Jeder Agent startet mit dem letzten Stand des vorherigen. |
 | 🔒 **Direkt und verschlüsselt** | Peer-to-Peer über [iroh](https://iroh.computer). Keine Domain, kein offener Port. |
-| 🪶 **Sparsam** | Alles in Rust. Server und Dienst brauchen je rund 6 MB eigenen Speicher, im Leerlauf fast keine CPU. |
+| 👀 **Überblick für Menschen** | Startseite, 3D-Karte, Aufgabentafel und Schnellsuche mit Strg+K. In der App und im Browser gleich, hell und dunkel. |
+| 🪶 **Sparsam** | Alles in Rust. Server und Dienst brauchen je rund 6 MB eigenen Speicher, im Leerlauf fast keine CPU. Das Fenster nutzt die Web-Technik des Systems. |
 
 ```mermaid
 flowchart LR
@@ -56,10 +62,8 @@ docker compose up -d
 docker exec brainlink brainlink-server password
 ```
 
-Dann `http://DEIN-SERVER:4818` öffnen, mit dem Passwort anmelden und unter **Personen** dich selbst einladen,
-mit „darf alles“.
-
-<img src="docs/web.jpg" width="820" alt="Die Web-Oberfläche des Servers zeigt Geräte, Agents und Projekte">
+Dann `http://DEIN-SERVER:4818` öffnen, mit dem Passwort anmelden, **Jemanden einladen** anklicken und dich selbst
+einladen, mit „darf alles“.
 
 ### 2. Deine PCs
 
@@ -72,12 +76,14 @@ mit „darf alles“.
   ```
   Ohne Root: `install-user.sh` dazuladen, dann
   `sh install-user.sh brainlink-*-x86_64.pkg.tar.zst`
+  Das Fenster braucht dann noch `webkit2gtk-4.1` aus den Paketquellen.
 
-App öffnen, Einladung einfügen, unter **Einstellungen** auf „Agents verbinden“ klicken und laufende Agents neu starten.
+App öffnen, Einladung einfügen, fertig. Der Haken bei „Agents verbinden“ richtet Claude Code, Codex und OpenCode gleich
+mit ein. Starte laufende Agents danach neu.
 
 ### 3. Projekt verbinden
 
-Einmal im Projektordner:
+In der App neben **Projekte** auf das Plus klicken, Namen eingeben, Ordner wählen. Oder einmal im Projektordner:
 
 ```sh
 brainlink link mein-projekt --new
@@ -87,7 +93,7 @@ Auf allen anderen PCs wird das Projekt am Git-Remote erkannt. Ohne Remote: dort 
 
 ### 4. Andere einladen
 
-In der App, auf der Web-Oberfläche oder mit `brainlink invite ben mein-projekt`. Der Code gilt einmal.
+**Einladen** steht oben in jedem Projekt, in der App und im Browser. Im Terminal: `brainlink invite ben mein-projekt`. Der Code gilt einmal.
 Verschicke ihn nur privat: Wer ihn hat, kommt rein.
 
 ## Updates
@@ -182,6 +188,7 @@ Die Tests starten echte Programme: einen Server, mehrere „PCs“ mit eigenen O
 |---|---|
 | [`crates/proto`](crates/proto) | gemeinsame Typen und Prüfregeln |
 | [`crates/server`](crates/server) | Server: SQLite, Rechte, Suche, Web-Oberfläche |
+| [`crates/ui`](crates/ui) | die Oberfläche für App und Browser: HTML, CSS und JavaScript ohne Framework und ohne Bauschritt |
 | [`crates/client`](crates/client) | `brainlink`: Dienst, Kommandozeile, MCP, Hooks, Updates |
 | [`crates/app`](crates/app) | `brainlink-app`: das Fenster, läuft nur solange es offen ist |
 | [`packaging`](packaging) | Windows-Setup, Arch-Paket, Symbol, Worttabelle |
@@ -191,4 +198,5 @@ Den Rest baut GitHub: Setup, Arch-Paket, Docker-Image und Release.
 
 ## Lizenz
 
-[MIT](LICENSE). Die Worttabelle der Suche hat [eine eigene Datei](crates/server/model/LICENSE), ebenfalls MIT.
+[MIT](LICENSE). Die Worttabelle der Suche hat [eine eigene Datei](crates/server/model/LICENSE), ebenfalls MIT. Schriften
+und Symbole: [OFL und ISC](crates/ui/LICENSE-assets).

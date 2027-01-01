@@ -1,6 +1,7 @@
 //! BrainLink server: the hub that all PCs connect to, over iroh (QUIC).
 
 mod db;
+mod graph;
 mod meaning;
 mod net;
 mod search;

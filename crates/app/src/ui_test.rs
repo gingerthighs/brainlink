@@ -1,24 +1,22 @@
-//! Operates the window like a person would, against a real server and service.
-//! Needs the other programs: `cargo build --workspace` first.
+//! Operates the page like a person would, in a real browser, against a real
+//! server and service. Needs the other programs: `cargo build --workspace`
+//! first. The steps are in `ui_test.js`.
 
-use crate::App;
-use eframe::egui::{Key, accesskit::Role};
-use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable};
+use crate::serve::Server;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 struct Running(Vec<Child>);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // The window is closed by now. A request it still had open would start
-        // a new service if the old one was gone already.
-        std::thread::sleep(Duration::from_millis(300));
-        for child in &mut self.0 {
+        // The browser goes first. A request it still had open would start a
+        // new service if the old one was gone already.
+        while let Some(mut child) = self.0.pop() {
             let _ = child.kill();
             let _ = child.wait();
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 }
@@ -29,112 +27,85 @@ fn program(name: &str) -> PathBuf {
     exe.ancestors().map(|d| d.join(&file)).find(|p| p.is_file()).expect("run `cargo build --workspace` first")
 }
 
-fn run(name: &str, args: &[&str], dir: &Path) -> String {
-    let out = Command::new(program(name)).args(args).current_dir(dir).output().unwrap();
-    assert!(out.status.success(), "{name} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn until(h: &mut Harness<App>, what: &str, mut check: impl FnMut(&Harness<App>) -> bool) {
-    let start = Instant::now();
-    loop {
-        h.step();
-        if check(h) {
-            // Every field and button in every view needs a name for screen readers.
-            h.check_accessibility();
-            return;
-        }
-        assert!(start.elapsed() < Duration::from_secs(15), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Text fields have no label, so they are found by their position in the view.
-fn type_into(h: &mut Harness<App>, field: usize, text: &str) {
-    let fields = By::new().predicate(|n| matches!(n.role(), Role::TextInput | Role::MultilineTextInput));
-    h.query_all(fields).nth(field).expect("text field").focus();
-    h.step();
-    h.event(eframe::egui::Event::Text(text.into()));
-    h.step();
+/// Edge comes with Windows. Elsewhere any relative of Chrome will do.
+fn browser() -> Option<PathBuf> {
+    let windows = ["ProgramFiles(x86)", "ProgramFiles"].into_iter().filter_map(std::env::var_os).flat_map(|dir| {
+        ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"]
+            .map(|p| Path::new(&dir).join(p))
+    });
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let names = ["google-chrome", "chromium", "google-chrome-stable", "microsoft-edge-stable", "brave"];
+    let others = std::env::split_paths(&path).flat_map(|dir| names.map(|n| dir.join(n)));
+    windows.chain(others.collect::<Vec<_>>()).find(|p| p.is_file())
 }
 
 #[test]
 fn a_person_can_join_chat_write_notes_and_invite() {
+    let Some(browser) = browser() else {
+        assert!(std::env::var_os("CI").is_none(), "the build machine needs a browser");
+        eprintln!("skipped: no browser found");
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
-    let (data, home, vault) = (dir.path().join("server"), dir.path().join("home"), dir.path().join("vault"));
     let port = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
-    // SAFETY: this is the only test in the program, and no thread runs yet
-    // that could read the environment.
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(dir.path().join("codex")).unwrap();
+    // SAFETY: no other test reads the environment.
     unsafe {
-        for (name, value) in [("BRAINLINK_DATA", &data), ("BRAINLINK_HOME", &home), ("BRAINLINK_VAULT", &vault)] {
-            std::env::set_var(name, value);
+        for (name, folder) in [
+            ("BRAINLINK_DATA", "server"),
+            ("BRAINLINK_HOME", "home"),
+            ("BRAINLINK_VAULT", "vault"),
+            ("BRAINLINK_TEST_FOLDER", "repo"),
+            // Agents of whoever runs the test are none of its business.
+            ("CLAUDE_CONFIG_DIR", "claude"),
+            ("CODEX_HOME", "codex"),
+            ("XDG_CONFIG_HOME", "config"),
+        ] {
+            std::env::set_var(name, dir.path().join(folder));
         }
         std::env::set_var("BRAINLINK_RELAY", "off");
         std::env::set_var("BRAINLINK_WEB", "off");
         std::env::set_var("BRAINLINK_NO_UPDATE_CHECK", "1");
         std::env::set_var("BRAINLINK_PORT", port.to_string());
     }
-    let quiet = |name: &str, args: &[&str]| {
-        Command::new(program(name)).args(args).stdout(Stdio::null()).current_dir(dir.path()).spawn().unwrap()
+    let start = |program: &Path, args: &[&str]| {
+        let mut cmd = Command::new(program);
+        cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null()).current_dir(dir.path()).spawn().unwrap()
     };
-    let mut running = Running(vec![quiet("brainlink-server", &[])]);
-    while !data.join("alive").exists() {
+    let mut running = Running(vec![start(&program("brainlink-server"), &[])]);
+    while !dir.path().join("server").join("alive").exists() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    running.0.push(quiet("brainlink", &["service"]));
-    let code = run("brainlink-server", &["invite", "--owner", "anna"], dir.path());
+    running.0.push(start(&program("brainlink"), &["service"]));
+    let out = Command::new(program("brainlink-server")).args(["invite", "--owner", "anna"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
-    let mut h = Harness::builder().with_size([1120.0, 720.0]).build_eframe(|cc| App::new(&cc.egui_ctx));
-    until(&mut h, "welcome page", |h| h.query_by_label("Verbinden").is_some());
-    type_into(&mut h, 0, &code);
-    h.get_by_label("Verbinden").click();
-    until(&mut h, "joined", |h| h.query_by_label("Noch kein Projekt").is_some());
-
-    h.get_by_label("Einstellungen").click();
-    until(&mut h, "settings", |h| h.query_by_label("Einladung erstellen").is_some());
-    type_into(&mut h, 0, "Mein Spiel");
-    h.get_by_label("Anlegen").click();
-    until(&mut h, "project", |h| h.state().project == "mein-spiel");
-    type_into(&mut h, 1, "Ben");
-    h.get_by_label("Einladung erstellen").click();
-    until(&mut h, "invitation", |h| h.state().settings.code.as_ref().is_some_and(|c| c.starts_with("brain1")));
-
-    h.get_by_label_contains("Chat").click();
-    until(&mut h, "chat", |h| h.query_by_label("Senden").is_some());
-    // So far every label had to exist in our own fonts. People may write more,
-    // which the real window draws with the fonts of the system.
-    h.ctx.set_missing_glyph_policy(eframe::egui::epaint::text::MissingGlyphPolicy::Tofu);
-    type_into(&mut h, 1, "Hallo zusammen ✅");
-    h.key_press(Key::Enter);
-    until(&mut h, "own message", |h| h.query_by_label("Hallo zusammen ✅").is_some());
-
-    h.get_by_label("Notizen").click();
-    until(&mut h, "notes", |h| h.query_by_label("Neu").is_some());
-    h.ctx.set_missing_glyph_policy(eframe::egui::epaint::text::MissingGlyphPolicy::Panic);
-    h.get_by_label("Neu").click();
-    h.step();
-    h.step();
-    h.event(eframe::egui::Event::Text("ideen/level eins".into()));
-    h.step();
-    h.key_press(Key::Enter);
-    until(&mut h, "new note", |h| h.query_by_label("ideen/level eins.md").is_some());
-    let file = vault.join("mein-spiel").join("ideen").join("level eins.md");
-    until(&mut h, "note on disk", |_| file.exists());
-    // Somebody else changes the open note: the editor follows.
-    std::fs::write(&file, "# Neu\nvon aussen\n").unwrap();
-    until(&mut h, "change from outside", |h| h.query_by_value("# Neu\nvon aussen\n").is_some());
-    h.get_by_label("Löschen").click();
-    until(&mut h, "question", |h| h.query_by_label("Wirklich löschen").is_some());
-    h.get_by_label("Wirklich löschen").click();
-    until(&mut h, "deleted", |_| !file.exists());
-
-    h.get_by_label("Aufgaben").click();
-    until(&mut h, "tasks", |h| h.query_by_label("Anlegen").is_some());
-    type_into(&mut h, 0, "Level bauen");
-    h.get_by_label("Anlegen").click();
-    until(&mut h, "task", |h| h.query_by_label("#1 Level bauen").is_some());
-    h.get_by_label("#1 Level bauen").click();
-    until(&mut h, "task details", |h| h.query_by_label("Erledigt").is_some());
-    h.get_by_label("Erledigt").click();
-    until(&mut h, "task done", |h| h.query_by_label("ERLEDIGT  1").is_some());
+    let note = dir.path().join("vault").join("mein-spiel").join("ideen").join("level-eins.md");
+    let page = Server::start(
+        0,
+        vec![
+            ("/invitation", Box::new(move || String::from_utf8_lossy(&out.stdout).trim().to_string())),
+            // Somebody else, or an agent, changes the open note.
+            (
+                "/outside",
+                Box::new(move || format!("{:?}", std::fs::write(&note, "# Level eins\n\nJetzt am Strand.\n"))),
+            ),
+        ],
+    );
+    let profile = format!("--user-data-dir={}", dir.path().join("browser").display());
+    let address = format!("{}test", page.address);
+    let args = [
+        "--headless=new",
+        "--no-first-run",
+        "--disable-gpu",
+        "--window-size=1280,860",
+        "--lang=de",
+        &profile,
+        &address,
+    ];
+    running.0.push(start(&browser, &args));
+    let report = page.report.recv_timeout(Duration::from_secs(90)).expect("the page reports within 90 seconds");
+    assert!(report == "ok", "{report}");
 }

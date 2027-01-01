@@ -33,3 +33,7 @@ systemctl --user daemon-reload
 systemctl --user enable brainlink
 systemctl --user restart brainlink
 echo "BrainLink is installed in ~/.local and starts when you log in."
+if ldd "$bin/brainlink-app" | grep -q 'not found'; then
+  echo "The window also needs WebKitGTK 4.1. Arch: sudo pacman -S webkit2gtk-4.1" >&2
+  echo "Debian, Ubuntu: sudo apt install libwebkit2gtk-4.1-0  Fedora: sudo dnf install webkit2gtk4.1" >&2
+fi

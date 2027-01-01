@@ -1,16 +1,18 @@
 //! The web page for whoever runs the server: people, devices, projects, and a
 //! look at notes, chat and tasks.
 //!
-//! It answers the same requests as the apps do, as JSON over `POST /api`. The
+//! It answers the same requests as the apps do, as JSON over `POST /api`, and
+//! `POST /live` keeps sending events, one JSON document per line. The
 //! page signs in with the password of the server and then sends a token that is
 //! derived from it. The token is no cookie on purpose: cookies are shared by all
 //! programs on the same host, whatever their port.
 
-use crate::db::Session;
+use crate::db::{Audience, Session};
 use crate::net::Server;
-use anyhow::{Context, Result};
-use brainlink_proto::{ErrorCode, Req, Res};
-use http_body_util::{BodyExt, Full, Limited};
+use anyhow::Result;
+use brainlink_proto::{ErrorCode, Event, Req, Res};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, Limited, channel::Channel};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
@@ -18,16 +20,18 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
+use tokio::sync::broadcast::error::RecvError;
 
 const MAX_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 /// Wrong passwords per minute, for everybody together.
 const MAX_FAILURES: u32 = 10;
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
-    connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// Keeps the connection open through proxies, and notices when it is gone.
+const KEEP_ALIVE: Duration = Duration::from_secs(25);
 
 struct Web {
     server: Arc<Server>,
@@ -76,29 +80,40 @@ pub async fn serve(server: Arc<Server>, listener: TcpListener) -> Result<()> {
         };
         let web = web.clone();
         tokio::spawn(async move {
+            let live = Arc::new(AtomicBool::new(false));
+            let in_use = live.clone();
             let service = hyper::service::service_fn(move |req| {
-                let web = web.clone();
-                async move { Ok::<_, Infallible>(web.answer(req).await) }
+                let (web, live) = (web.clone(), live.clone());
+                async move { Ok::<_, Infallible>(web.answer(req, live).await) }
             });
             let connection = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(Duration::from_secs(15))
                 .serve_connection(TokioIo::new(stream), service);
-            // Idle connections must not use up all slots.
-            let _ = tokio::time::timeout(Duration::from_secs(300), connection).await;
+            let mut connection = std::pin::pin!(connection);
+            // Idle connections must not use up all slots, but live ones may stay.
+            while tokio::time::timeout(Duration::from_secs(300), &mut connection).await.is_err() {
+                if !in_use.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
             drop(slot);
         });
     }
 }
 
-type Answer = Response<Full<Bytes>>;
+type Answer = Response<BoxBody<Bytes, Infallible>>;
 
 fn reply(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Answer {
-    let mut res = Response::new(Full::new(body.into()));
+    respond(status, kind, Full::new(body.into()).boxed())
+}
+
+fn respond(status: StatusCode, kind: &'static str, body: BoxBody<Bytes, Infallible>) -> Answer {
+    let mut res = Response::new(body);
     *res.status_mut() = status;
     for (name, value) in [
         (header::CONTENT_TYPE, kind),
-        (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::CONTENT_SECURITY_POLICY, brainlink_ui::CSP),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::CACHE_CONTROL, "no-cache"),
@@ -116,25 +131,53 @@ fn problem(status: StatusCode, message: &str) -> Answer {
     data(status, &json!({"type": "error", "message": message}))
 }
 
+/// The token of a request, if it has one.
+fn given(req: &Request<Incoming>) -> Option<blake3::Hash> {
+    let value = req.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
+    blake3::Hash::from_hex(value.strip_prefix("Bearer ")?).ok()
+}
+
 impl Web {
-    async fn answer(&self, req: Request<Incoming>) -> Answer {
+    async fn answer(&self, req: Request<Incoming>, live: Arc<AtomicBool>) -> Answer {
         match (req.method(), req.uri().path()) {
-            (&Method::GET, "/") => reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("../web/index.html")),
-            (&Method::GET, "/style.css") => {
-                reply(StatusCode::OK, "text/css; charset=utf-8", include_str!("../web/style.css"))
-            }
-            (&Method::GET, "/app.js") => {
-                reply(StatusCode::OK, "text/javascript; charset=utf-8", include_str!("../web/app.js"))
-            }
-            (&Method::GET, "/icon.svg") => reply(StatusCode::OK, "image/svg+xml", include_str!("../web/icon.svg")),
             (&Method::POST, "/api") => self.api(req).await,
+            (&Method::POST, "/live") => match password(&self.server.data) {
+                Ok(password) if given(&req) == Some(token(&password)) => self.live(live),
+                _ => problem(StatusCode::UNAUTHORIZED, "please sign in"),
+            },
+            (&Method::GET, path) => match brainlink_ui::file(path) {
+                Some((kind, body)) => reply(StatusCode::OK, kind, body.into_owned()),
+                None => problem(StatusCode::NOT_FOUND, "not found"),
+            },
             _ => problem(StatusCode::NOT_FOUND, "not found"),
         }
     }
 
+    fn live(&self, open: Arc<AtomicBool>) -> Answer {
+        let (mut out, body) = Channel::<Bytes, Infallible>::new(16);
+        let mut events = self.server.events.subscribe();
+        open.store(true, Ordering::Relaxed);
+        tokio::spawn(async move {
+            loop {
+                let line = match tokio::time::timeout(KEEP_ALIVE, events.recv()).await {
+                    // Private chats are nobody else's business.
+                    Ok(Ok((Audience::Users(..), _))) => continue,
+                    Ok(Ok((_, event))) => serde_json::to_vec(&event).unwrap_or_default(),
+                    Ok(Err(RecvError::Lagged(_))) => serde_json::to_vec(&Event::Resync).unwrap_or_default(),
+                    Ok(Err(RecvError::Closed)) => break,
+                    Err(_) => Vec::new(),
+                };
+                if out.send_data(Bytes::from([line, vec![b'\n']].concat())).await.is_err() {
+                    break;
+                }
+            }
+            open.store(false, Ordering::Relaxed);
+        });
+        respond(StatusCode::OK, "application/x-ndjson", body.boxed())
+    }
+
     async fn api(&self, req: Request<Incoming>) -> Answer {
-        let given = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        let given = given.strip_prefix("Bearer ").and_then(|t| blake3::Hash::from_hex(t).ok());
+        let given = given(&req);
         let body = tokio::time::timeout(Duration::from_secs(20), Limited::new(req.into_body(), MAX_BODY).collect());
         let Ok(Ok(body)) = body.await else {
             return problem(StatusCode::BAD_REQUEST, "request is too big or too slow");
@@ -154,8 +197,8 @@ impl Web {
         if given != Some(token) {
             return problem(StatusCode::UNAUTHORIZED, "please sign in");
         }
-        if op == "overview" {
-            return match self.overview() {
+        if op == "server" {
+            return match self.about() {
                 Ok(value) => data(StatusCode::OK, &value),
                 Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
             };
@@ -192,18 +235,13 @@ impl Web {
         data(StatusCode::OK, &json!({"token": token.to_hex().as_str()}))
     }
 
-    fn overview(&self) -> Result<Value> {
-        let db = self.server.db();
-        let (users, counts) = db.summary().map_err(|e| anyhow::anyhow!(e.1)).context("database")?;
-        drop(db);
+    fn about(&self) -> Result<Value> {
         let size = |name: &str| std::fs::metadata(self.server.data.join(name)).map_or(0, |m| m.len());
         Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "repo": env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"),
             "uptime": self.server.started.elapsed().as_secs(),
             "bytes": size("brainlink.db") + size("brainlink.db-wal"),
-            "users": users.into_iter().map(|(name, owner)| json!({"name": name, "owner": owner})).collect::<Vec<_>>(),
-            "notes": counts[0], "messages": counts[1], "tasks": counts[2],
         }))
     }
 }

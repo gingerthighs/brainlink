@@ -10,9 +10,10 @@ publish.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 brainlink-proto = { workspace = true, features = ["ticket"] }
+brainlink-ui.workspace = true
 data-encoding.workspace = true
 getrandom = "0.3"
-http-body-util = "0.1"
+http-body-util = { version = "0.1", features = ["channel"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 iroh.workspace = true

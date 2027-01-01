@@ -1,0 +1,10 @@
+[package]
+name = "brainlink-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies and no build step: plain HTML, CSS and JavaScript modules.
+[dependencies]

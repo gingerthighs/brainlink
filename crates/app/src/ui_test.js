@@ -1,0 +1,156 @@
+// Uses the page like a person would. Runs inside the page, see ui_test.rs.
+
+const all = (selector) => [...document.querySelectorAll(selector)].filter((e) => e.checkVisibility());
+const named = (e) => (e.getAttribute("aria-label") ?? e.textContent).replace(/\s+/g, " ").trim();
+const log = [];
+
+async function until(what, check) {
+  log.push(what);
+  for (const start = Date.now(); Date.now() - start < 15000;) {
+    const found = check();
+    if (found) return found;
+    await new Promise((ok) => setTimeout(ok, 30));
+  }
+  throw new Error(`timed out: ${what}\n${document.body.innerText.slice(0, 1500)}`);
+}
+/// The innermost open window is in front of everything else.
+const front = () => [...document.querySelectorAll("dialog[open]")].at(-1) ?? document;
+const button = (name) => until(`button ${name}`, () => all("button, a, [role=button]").find((e) => front().contains(e) && named(e).startsWith(name)));
+const click = async (name) => (await button(name)).click();
+const see = (text) => until(`text ${text}`, () => document.body.innerText.includes(text));
+const gone = (text) => until(`no more ${text}`, () => !document.body.innerText.includes(text));
+
+async function type(label, text) {
+  const field = await until(`field ${label}`, () => all("input, textarea").find((e) => front().contains(e) && nameOf(e).includes(label)));
+  field.focus();
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  return field;
+}
+const nameOf = (e) => e.getAttribute("aria-label") ?? e.labels?.[0]?.textContent ?? "";
+const press = (e, key, more) => e.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+const submit = (field) => field.form.requestSubmit();
+const close = async () => { front().close(); await until("closed", () => front() === document); };
+
+/// Every control needs a name for screen readers, and every page one heading or more.
+function accessible() {
+  for (const e of all("button, a, input, textarea, select, [role=button]")) {
+    if (!(nameOf(e).trim() || named(e) || e.title)) throw new Error(`no name: ${e.outerHTML.slice(0, 200)}`);
+  }
+}
+async function visit(place, text) {
+  location.hash = place;
+  await see(text);
+  accessible();
+}
+
+async function run() {
+  const invitation = await (await fetch("/invitation")).text();
+  await see("Willkommen bei BrainLink");
+  accessible();
+  // People paste the whole message.
+  const code = await type("Einladung", `Hi, hier ist dein Code:\n\n${invitation}\n\nBis gleich!`);
+  await type("Wie soll dieser PC", "gaming-pc");
+  submit(code);
+  await see("Noch kein Projekt");
+  accessible();
+
+  // A project, right where the projects are, and its folder.
+  await click("Neues Projekt");
+  submit(await type("Wie heißt es", "Mein Spiel"));
+  await see("ist angelegt");
+  await click("Ordner verbinden");
+  await see("So geht es los");
+  if (location.hash !== "#/p/mein-spiel") throw new Error(location.hash);
+  accessible();
+
+  // Somebody else joins.
+  await click("Einladen");
+  submit(await type("Wie heißt die Person", "Ben"));
+  await see("Einladung für Ben");
+  await until("code", () => front().querySelector("code")?.textContent.startsWith("brain1"));
+  accessible();
+  await close();
+
+  // Chat. Foreign text stays text.
+  await visit("#/p/mein-spiel/chat", "Noch still hier");
+  press(await type("Nachricht", "Hallo **zusammen** ✅ <img src=x onerror=alert(1)>"), "Enter");
+  await see("Hallo zusammen ✅ <img src=x onerror=alert(1)>");
+  if (document.querySelector(".thread img") || !document.querySelector(".thread strong")) throw new Error("message is not text");
+  await type("Nachricht", "@a");
+  await until("suggestion", () => all("[role=option]").some((e) => named(e).includes("@anna")));
+  await type("Nachricht", "");
+
+  // Notes: write, link, change from outside, history, delete.
+  await visit("#/p/mein-spiel/notizen", "Noch keine Notizen");
+  await click("Neue Notiz");
+  await type("Ordner", "ideen");
+  submit(await type("Titel", "Level eins"));
+  await see("Level eins");
+  await click("Bearbeiten");
+  const text = await type("Text der Notiz", "# Level eins\n\nBeginnt im [[wald]].\n");
+  press(text, "s", { ctrlKey: true });
+  await see("Gespeichert");
+  await see("Beginnt im wald.");
+  accessible();
+  // Changes in quick succession become one version, so wait for this one.
+  await until("first version", () => all(".rail button").length);
+  await fetch("/outside");
+  await see("Jetzt am Strand");
+  await until("two versions", () => all(".rail button").length >= 2);
+  await click("Mehr zur Notiz");
+  await click("Verlauf ansehen");
+  await until("difference", () => front().querySelector(".diff .minus"));
+  accessible();
+  await close();
+
+  // The map knows the note, and opens it.
+  await visit("#/p/mein-spiel/karte", "1 Notiz");
+
+  // Tasks.
+  await visit("#/p/mein-spiel/aufgaben", "Nichts offen");
+  await click("Neue Aufgabe");
+  submit(await type("Neue Aufgabe", "Level bauen"));
+  await click("Level bauen");
+  await see("Aufgabe #1");
+  accessible();
+  const state = front().querySelector("select[aria-label=Stand]");
+  state.value = "done";
+  state.dispatchEvent(new Event("change", { bubbles: true }));
+  await until("done", () => document.querySelector(".column.done .task-card"));
+  await close();
+
+  await visit("#/p/mein-spiel/notizen/ideen/level-eins.md", "Jetzt am Strand");
+  await click("Mehr zur Notiz");
+  await click("Löschen");
+  await click("Löschen");
+  await see("Noch keine Notizen");
+
+  // What happened is on the first page, and the quick search finds it.
+  await visit("#/", "Was zuletzt passiert ist");
+  await see("Level bauen");
+  press(document.body, "k", { ctrlKey: true });
+  await type("Suchen oder springen", "level b");
+  await until("hit", () => all("[role=option]").some((e) => named(e).includes("Level bauen")));
+  accessible();
+  press(front(), "Enter");
+  await see("Aufgabe #1");
+  await close();
+
+  await visit("#/team", "gaming-pc");
+  await visit("#/einstellungen", "Agents auf diesem PC");
+  await until("agent", () => all("button").some((e) => named(e) === "Trennen"));
+  await click("Dunkel");
+  await until("dark", () => document.documentElement.dataset.theme === "dark");
+  await click("Hell");
+  await until("light", () => document.documentElement.dataset.theme === "light");
+  await visit("#/privat", "Noch keine privaten Nachrichten");
+  await gone("Gespeichert");
+}
+
+const problems = [];
+addEventListener("error", (e) => problems.push(e.message));
+addEventListener("unhandledrejection", (e) => problems.push(String(e.reason?.stack ?? e.reason)));
+document.addEventListener("securitypolicyviolation", (e) => problems.push(`blocked: ${e.violatedDirective} ${e.blockedURI}`));
+run().then(() => "", (e) => `${e.stack}\n${log.slice(-6).join("\n")}`)
+  .then((text) => fetch("/done", { method: "POST", body: [text, ...problems].filter(Boolean).join("\n") || "ok" }));
