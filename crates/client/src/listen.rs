@@ -65,9 +65,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(service: Arc<Service>, stream:
             LocalReq::Attach { caller } => {
                 write(&mut writer, &LocalRes::Ok).await?;
                 // After a restart of the service, this is the first sign of an agent.
-                if caller.session.is_some() {
-                    let _ = service.open(&caller).await;
-                }
+                let _ = match &caller.session {
+                    Some(_) => service.open(&caller).await.map(drop),
+                    None => service.back(&caller).await,
+                };
                 let mut rest = Vec::new();
                 let _ = reader.read_to_end(&mut rest).await;
                 if let Some(pid) = caller.ancestors.first() {

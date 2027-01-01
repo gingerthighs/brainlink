@@ -102,6 +102,43 @@ fn keep_std_handles_private() {
     }
 }
 
+/// When a process started, in a unit of the system. Together with the number
+/// this is unique, because the number alone is used again later.
+#[cfg(windows)]
+pub fn started(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::*;
+    let mut times = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+    let [created, ended, kernel, user] = &mut times;
+    // SAFETY: the four structs outlive the call, and the handle is checked
+    // before use and closed once.
+    let ok = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = GetProcessTimes(process, created, ended, kernel, user);
+        CloseHandle(process);
+        ok
+    };
+    (ok != 0).then(|| u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
+}
+
+#[cfg(not(windows))]
+pub fn started(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name in brackets may contain spaces. What follows starts with field 3.
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(test)]
+#[test]
+fn a_process_keeps_its_start() {
+    let me = started(std::process::id());
+    assert!(me.is_some_and(|at| at > 0) && me == started(std::process::id()));
+    assert_eq!(started(u32::MAX - 1), None);
+}
+
 /// Path of the program that runs as `pid`.
 #[cfg(windows)]
 pub fn program(pid: u32) -> Option<String> {

@@ -136,7 +136,24 @@ impl Pc {
             cmd.env(name, home.with_file_name(agent));
         }
         cmd.env("CLAUDE_CODE_ENTRYPOINT", "cli").env_remove("CLAUDE_CODE_SESSION_ATTENDED");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::iter::once(home.with_file_name("bin")).chain(std::env::split_paths(&path));
+        cmd.env("PATH", std::env::join_paths(path).unwrap());
         cmd
+    }
+    /// A stand-in for Codex, which writes down how it was called.
+    fn fake_codex(&self) {
+        let bin = self.home.with_file_name("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(bin.join("codex"), "#!/bin/sh\necho \"$@\" >> \"$0.log\"\n").unwrap();
+            std::fs::set_permissions(bin.join("codex"), PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        // Scripts do not count as programs here. This one just refuses.
+        #[cfg(windows)]
+        std::fs::copy(program("brainlink"), bin.join("codex.exe")).unwrap();
     }
     /// What Claude Code writes down about a running session. The tests are the
     /// agent process here.
@@ -150,11 +167,14 @@ impl Pc {
         let out = Self::cmd(&self.home, &self.vault, &self.repo).args(args).output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     }
-    fn hook_child(&self, event: &str, mut input: Value) -> Child {
-        input["session_id"] = json!("s1");
+    fn hook_child(&self, event: &str, input: Value) -> Child {
+        self.hook_of("claude", "s1", event, input)
+    }
+    fn hook_of(&self, agent: &str, session: &str, event: &str, mut input: Value) -> Child {
+        input["session_id"] = json!(session);
         input["cwd"] = json!(self.repo);
         let mut child = Self::cmd(&self.home, &self.vault, &self.repo)
-            .args(["hook", "claude", event])
+            .args(["hook", agent, event])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -188,6 +208,9 @@ impl Pc {
         panic!("{path}: expected {text:?}, got {last:?}\n{}", self.run(&["status"]));
     }
     fn mcp(&self) -> Mcp {
+        self.mcp_of("claude-code")
+    }
+    fn mcp_of(&self, client: &str) -> Mcp {
         let mut child = Self::cmd(&self.home, &self.vault, &self.repo)
             .arg("mcp")
             .stdin(Stdio::piped())
@@ -196,7 +219,7 @@ impl Pc {
             .unwrap();
         let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         let mut mcp = Mcp { child, stdin: Some(stdin), stdout, id: 0 };
-        let info = json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code"}, "capabilities": {}});
+        let info = json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": client}, "capabilities": {}});
         assert_eq!(mcp.request("initialize", info)["protocolVersion"], "2025-06-18");
         mcp
     }
@@ -543,6 +566,46 @@ fn sessions_have_names_and_nothing_is_left_behind() {
     until("left", || (!b.ok("brain_status", json!({})).contains("Online: anna")).then_some(()));
     let text = b.ok("msg_send", json!({"to": "anna/anmeldung-fertig", "text": "bye"}));
     assert!(text.contains("is closed"), "{text}");
+    anna.run(&["stop"]);
+}
+
+/// Codex has no hook that waits. Its tools connect again after an update of the
+/// service, and that has to be enough to reach its sessions.
+#[test]
+fn codex_can_be_woken_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, anna, ben) = team(dir.path());
+    anna.fake_codex();
+    let mut b = ben.mcp();
+    let codex = anna.mcp_of("codex-mcp-client");
+    for (session, event) in [("c1", "start"), ("c2", "start"), ("c3", "start"), ("c3", "end")] {
+        let (code, out) = finish(anna.hook_of("codex", session, event, json!({})));
+        assert_eq!(code, 0, "{out}");
+    }
+    let open = || (1..=3).map(|n| anna.run(&["status"]).contains(&format!("anna/codex-{n} "))).collect::<Vec<_>>();
+    until("all sessions", || (open() == [true, true, false]).then_some(()));
+
+    anna.run(&["stop"]);
+    let text = b.ok("msg_send", json!({"to": "anna/codex-1", "text": "Is the port 8080?"}));
+    assert!(text.contains("anna/codex-1"), "{text}");
+    anna.run(&["start"]);
+    // No hook runs here. The session that had ended stays away.
+    until("back again", || (open() == [true, true, false]).then_some(()));
+    #[cfg(unix)]
+    {
+        let log = anna.home.with_file_name("bin").join("codex.log");
+        let calls = until("woken", || std::fs::read_to_string(&log).ok().filter(|t| t.contains("8080")));
+        assert!(calls.contains("queue --thread c1 --message=") && !calls.contains("--thread c2"), "{calls}");
+    }
+
+    // When Codex ends, its sessions are gone, also after the next restart.
+    drop(codex);
+    until("gone", || (open() == [false; 3]).then_some(()));
+    anna.run(&["stop"]);
+    anna.run(&["start"]);
+    let _next = anna.mcp_of("codex-mcp-client");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(open(), [false; 3]);
     anna.run(&["stop"]);
 }
 

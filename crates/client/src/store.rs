@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   n INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (
   key TEXT PRIMARY KEY, handle TEXT NOT NULL, project TEXT NOT NULL, cursor INTEGER NOT NULL,
-  used INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+  used INTEGER NOT NULL, agent TEXT) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS links (root TEXT PRIMARY KEY, project TEXT NOT NULL) STRICT, WITHOUT ROWID;
 ";
 
@@ -46,6 +46,11 @@ impl Store {
     pub fn open(path: &std::path::Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        // Databases up to 0.4.0 do not have it.
+        let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'agent')";
+        if !conn.query_row(sql, [], |r| r.get::<_, bool>(0))? {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN agent TEXT")?;
+        }
         Ok(Self { conn })
     }
 
@@ -196,11 +201,25 @@ impl Store {
         // A handle moves on to a new session after a day of silence.
         self.conn.execute("DELETE FROM sessions WHERE handle = ?1 AND key != ?2", [handle, key])?;
         self.conn.execute(
-            "INSERT OR REPLACE INTO sessions(key, handle, project, cursor, used) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO sessions(key, handle, project, cursor, used) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(key) DO UPDATE SET handle = ?2, project = ?3, cursor = ?4, used = ?5",
             params![key, handle, project, cursor, now_ms()],
         )?;
         self.conn.execute("DELETE FROM sessions WHERE used < ?1", [now_ms() - 30 * 24 * 3_600_000])?;
         Ok(())
+    }
+
+    /// The agent behind a session that is open right now, or `None` when it ends.
+    pub fn set_agent(&self, key: &str, agent: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE sessions SET agent = ?2 WHERE key = ?1", params![key, agent])?;
+        Ok(())
+    }
+
+    /// The agents of all sessions that were open when the service ended.
+    pub fn agents(&self) -> Result<Vec<String>> {
+        let mut query = self.conn.prepare("SELECT agent FROM sessions WHERE agent IS NOT NULL ORDER BY used")?;
+        let rows = query.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn link(&self, root: &str) -> Result<Option<String>> {

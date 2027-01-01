@@ -87,6 +87,14 @@ pub struct Session {
     pub active: i64,
 }
 
+/// An agent with an open session, for the time after a restart.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Running {
+    caller: Caller,
+    /// When each of its `ancestors` started.
+    started: Vec<Option<u64>>,
+}
+
 impl Service {
     pub async fn new(home: PathBuf) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&home)?;
@@ -508,10 +516,16 @@ impl Service {
                 if caller.session.is_some() {
                     s.ancestors = caller.ancestors.clone();
                     s.program = caller.program.clone().or(s.program);
+                    let mut other = false;
                     self.update(&s.key, |old| {
+                        other = old.ancestors != s.ancestors;
                         old.ancestors = s.ancestors.clone();
                         old.program = s.program.clone();
                     });
+                    // Resumed in another process.
+                    if other {
+                        self.keep(&s)?;
+                    }
                 }
                 if caller.name.is_some() && caller.name != s.name {
                     self.rename(&s.key, caller.name.clone()).await;
@@ -574,6 +588,40 @@ impl Service {
         Ok(self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned())
     }
 
+    /// Writes down what it takes to open this session again after a restart.
+    fn keep(&self, s: &Session) -> Result<()> {
+        let caller = Caller {
+            kind: s.kind.clone(),
+            session: s.key.split_once(':').map(|(_, id)| id.to_string()),
+            cwd: s.cwd.to_string_lossy().into_owned(),
+            ancestors: s.ancestors.clone(),
+            program: s.program.clone(),
+            config: Some(s.config.clone()),
+            name: s.name.clone(),
+        };
+        let started = s.ancestors.iter().map(|pid| crate::sys::started(*pid)).collect();
+        self.store().set_agent(&s.key, Some(&serde_json::to_string(&Running { caller, started })?))
+    }
+
+    /// An agent is still there after a restart of the service, but does not say
+    /// for which sessions. Codex has no hook that waits, so without this nobody
+    /// could reach it until its user types something.
+    pub async fn back(&self, caller: &Caller) -> Result<()> {
+        let Some(agent) = caller.ancestors.first() else { return Ok(()) };
+        let started = crate::sys::started(*agent);
+        let known: Vec<Running> =
+            self.store().agents()?.iter().filter_map(|text| serde_json::from_str(text).ok()).collect();
+        for old in known {
+            // The system gives the number of a process to another one later.
+            let same = old.caller.ancestors.iter().zip(&old.started).any(|(pid, at)| pid == agent && *at == started);
+            if same && started.is_some() && old.caller.kind == caller.kind {
+                self.open(&old.caller).await?;
+            }
+        }
+        self.bell.notify_waiters();
+        Ok(())
+    }
+
     fn early(&self, caller: &Caller) -> Option<Session> {
         caller.session.as_ref()?;
         let starts: Vec<String> = caller.ancestors.iter().map(|pid| format!("{}:pid-{pid}-", caller.kind)).collect();
@@ -598,6 +646,9 @@ impl Service {
             (s.was, s.deaf) = (None, None);
         });
         self.store().set_session(key, &agent.handle, &s.project, s.cursor)?;
+        if let Some(now) = self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned() {
+            self.keep(&now)?;
+        }
         if s.state != AgentState::Idle || !s.note.is_empty() {
             let note = Some(s.note).filter(|n| !n.is_empty());
             let req = Req::AgentState { handle: agent.handle, state: s.state, note, name: None, deaf: None };
@@ -675,6 +726,7 @@ impl Service {
             return;
         };
         self.bell.notify_waiters();
+        let _ = self.store().set_agent(key, None);
         if let Some(handle) = s.handle {
             let _ = self.store().set_session(key, &handle, &s.project, s.cursor);
             let release = Req::ClaimRelease { project: s.project, paths: vec![], by: handle.clone() };
