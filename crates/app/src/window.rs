@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::{Window, WindowBuilder};
+use tao::window::{ResizeDirection, Window, WindowBuilder};
 use wry::http::{Response, StatusCode};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
@@ -27,11 +27,13 @@ pub fn run(place: &str) {
     gtk::gdk::set_program_class("brainlink");
 
     let (size, position, maximized) = remembered();
+    let own = saved()["frame"] == "own";
     let mut builder = WindowBuilder::new()
         .with_title("BrainLink")
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(420.0, 480.0))
         .with_maximized(maximized)
+        .with_decorations(!own)
         // For tests, which must not get in the way of whoever works here.
         .with_focused(std::env::var_os("BRAINLINK_NO_FOCUS").is_none())
         // Shown once the page has its colours, so nothing flashes.
@@ -54,7 +56,7 @@ pub fn run(place: &str) {
     }));
     // Cookies and caches of the web engine, and the settings of the page.
     let mut context = WebContext::new(Some(ipc::home().join("window")));
-    let view = match page(&window, &mut context, bridge, place) {
+    let view = match page(&window, &mut context, bridge, place, &frame(own, maximized)) {
         Ok(view) => view,
         Err(e) => return explain(&e.to_string()),
     };
@@ -62,6 +64,7 @@ pub fn run(place: &str) {
     // A page that does not start must not leave an invisible program.
     let latest = Instant::now() + Duration::from_secs(4);
     let mut shown = false;
+    let mut was_maximized = maximized;
     events.run(move |event, _, flow| {
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) if !shown => {
@@ -82,6 +85,18 @@ pub fn run(place: &str) {
                     let value = picked(pick_folder(&window));
                     tell(&view, "answer", &format!("{id},{value}"));
                 }
+                Say::Window(what) => act(&window, &what),
+                // Wayland wants to know this before the window exists, so
+                // another one takes its place.
+                Say::Frame(wanted) if wanted != own => {
+                    remember(&window);
+                    let mut saved = saved();
+                    saved["frame"] = json!(if wanted { "own" } else { "system" });
+                    let _ = std::fs::write(self::place(), saved.to_string());
+                    link::restart("#/einstellungen");
+                    return *flow = ControlFlow::Exit;
+                }
+                Say::Frame(_) => {}
                 Say::Close => {
                     remember(&window);
                     return *flow = ControlFlow::Exit;
@@ -91,15 +106,45 @@ pub fn run(place: &str) {
                 remember(&window);
                 return *flow = ControlFlow::Exit;
             }
-            #[cfg(windows)]
-            Event::WindowEvent { event: WindowEvent::Resized(size), .. } => rest(&view, size.width == 0),
+            Event::WindowEvent { event: WindowEvent::Resized(_size), .. } => {
+                #[cfg(windows)]
+                rest(&view, _size.width == 0);
+                if was_maximized != window.is_maximized() {
+                    was_maximized = !was_maximized;
+                    tell(&view, "frame", &frame(own, was_maximized));
+                }
+            }
             _ => {}
         }
         *flow = if shown { ControlFlow::Wait } else { ControlFlow::WaitUntil(latest) };
     });
 }
 
-fn page(window: &Window, context: &mut WebContext, bridge: Bridge, place: &str) -> wry::Result<WebView> {
+/// What the page has to know to draw its title bar.
+fn frame(own: bool, maximized: bool) -> String {
+    json!({"own": own, "maximized": maximized}).to_string()
+}
+
+fn act(window: &Window, what: &str) {
+    use ResizeDirection::*;
+    let edge = match what {
+        "drag" => return drop(window.drag_window()),
+        "minimize" => return window.set_minimized(true),
+        "maximize" => return window.set_maximized(!window.is_maximized()),
+        "n" => North,
+        "ne" => NorthEast,
+        "e" => East,
+        "se" => SouthEast,
+        "s" => South,
+        "sw" => SouthWest,
+        "w" => West,
+        "nw" => NorthWest,
+        _ => return,
+    };
+    let _ = window.drag_resize_window(edge);
+}
+
+fn page(window: &Window, context: &mut WebContext, bridge: Bridge, place: &str, frame: &str) -> wry::Result<WebView> {
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_custom_protocol("brainlink".into(), |_, req| {
             let found = brainlink_ui::file(req.uri().path());
@@ -131,6 +176,7 @@ fn page(window: &Window, context: &mut WebContext, bridge: Bridge, place: &str) 
             link::browse(&url);
             NewWindowResponse::Deny
         })
+        .with_initialization_script(format!("window.brainlinkFrame = {frame};"))
         .with_background_color((15, 17, 20, 255))
         .with_hotkeys_zoom(true)
         .with_general_autofill_enabled(false)
@@ -224,8 +270,13 @@ fn place() -> PathBuf {
     ipc::home().join("window.json")
 }
 
+fn saved() -> Value {
+    let saved = std::fs::read(place()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    saved.filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
 fn remembered() -> (LogicalSize<f64>, Option<PhysicalPosition<f64>>, bool) {
-    let saved: Value = std::fs::read(place()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let saved = saved();
     let number = |name: &str| saved[name].as_f64();
     let size =
         LogicalSize::new(number("width").unwrap_or(1320.0).max(420.0), number("height").unwrap_or(860.0).max(480.0));
@@ -237,8 +288,7 @@ fn remember(window: &Window) {
     if window.is_minimized() {
         return;
     }
-    let mut saved: Value =
-        std::fs::read(place()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+    let mut saved = saved();
     // While it fills the screen, the size from before is the interesting one.
     if !window.is_maximized() {
         let size: PhysicalSize<u32> = window.inner_size();

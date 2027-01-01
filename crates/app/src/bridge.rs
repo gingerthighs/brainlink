@@ -18,6 +18,11 @@ pub enum Say {
     Dark(bool),
     /// Let the user choose a folder and answer with it.
     Pick(u64),
+    /// What the title bar of the page does: "drag", "minimize", "maximize" or
+    /// an edge to pull, such as "n" or "se".
+    Window(String),
+    /// Use the title bar of the page (true) or that of the system.
+    Frame(bool),
     Close,
 }
 
@@ -117,7 +122,7 @@ impl Bridge {
                 self.slow(id, move || {
                     link::run(&["update"])?;
                     if !cfg!(windows) {
-                        link::restart();
+                        link::restart("");
                     }
                     out(Say::Close);
                     Ok(ok())
@@ -128,6 +133,17 @@ impl Bridge {
                 (self.out)(Say::Answer(id, ok()));
             }
             "pick_folder" => (self.out)(Say::Pick(id)),
+            "window" => {
+                (self.out)(match word("act").unwrap_or_default() {
+                    act if act == "close" => Say::Close,
+                    act => Say::Window(act),
+                });
+                (self.out)(Say::Answer(id, ok()));
+            }
+            "frame" => {
+                (self.out)(Say::Answer(id, ok()));
+                (self.out)(Say::Frame(req["own"] == true));
+            }
             _ => (self.out)(Say::Answer(id, problem("unknown request"))),
         }
     }

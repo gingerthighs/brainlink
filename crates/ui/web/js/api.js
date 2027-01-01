@@ -21,7 +21,7 @@ const SAY = {
 // --- app ---------------------------------------------------------------------
 
 const open = new Map();
-let count = 0, hear = () => {};
+let count = 0, hear = () => {}, reframe = () => {};
 
 /// Called by the program.
 window.brainlink = {
@@ -33,7 +33,13 @@ window.brainlink = {
   event(res) {
     hear(res);
   },
+  frame(now) {
+    reframe(now);
+  },
 };
+
+/// Calls `run` when the window around the page changed.
+export const onFrame = (run) => { reframe = run; };
 
 /// Something only the program can do, such as choosing a folder.
 export function local(op, fields = {}) {

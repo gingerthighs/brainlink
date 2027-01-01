@@ -22,6 +22,7 @@ files![
     "js/api.js",
     "js/core.js",
     "js/enter.js",
+    "js/frame.js",
     "js/store.js",
     "js/parts.js",
     "js/home.js",

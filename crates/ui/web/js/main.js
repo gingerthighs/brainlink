@@ -6,6 +6,7 @@ import { activeAgents, blocked, changed, connect, isOnline, load, mayManage, pri
 import { avatar, button, dialogs, goto, icon, stack, tile } from "./parts.js";
 import { applyTheme, checkUpdate, settingsView } from "./settings.js";
 import { enterView } from "./enter.js";
+import { frameTitle, startFrame } from "./frame.js";
 import { homeView } from "./home.js";
 import { projectMenu, projectView } from "./project.js";
 import { chatView } from "./chat.js";
@@ -50,10 +51,14 @@ function go() {
 let waiting = false;
 function paint() {
   waiting = false;
-  if (state.phase !== "ready") return render(app, enterView());
+  if (state.phase !== "ready") {
+    frameTitle("BrainLink");
+    return render(app, enterView());
+  }
   if (!view) return go();
   const badge = privateChats().filter((m) => unread(m.conv)).length + blocked().length;
   document.title = `${badge ? `(${badge}) ` : ""}${view.title} · BrainLink`;
+  frameTitle(document.title);
   render(app, h("div", { class: `shell${drawer ? " drawer" : ""}`, key: "shell" }, sidebar(), h("div", { class: "scrim", onclick: () => { drawer = false; paint(); } }),
     h("div", { class: "stage-area" }, topbar(), banner(), h("main", { key: view.key, class: view.full ? "full" : "", tabindex: -1 }, view.render()))));
 }
@@ -116,6 +121,7 @@ function banner() {
 
 // --- start --------------------------------------------------------------------------------------
 
+startFrame(soon);
 applyTheme();
 addEventListener("hashchange", () => state.phase === "ready" && go());
 addEventListener("keydown", (e) => {
