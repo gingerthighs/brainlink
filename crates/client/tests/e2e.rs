@@ -188,6 +188,9 @@ impl Pc {
         panic!("{path}: expected {text:?}, got {last:?}\n{}", self.run(&["status"]));
     }
     fn mcp(&self) -> Mcp {
+        self.mcp_as("claude-code")
+    }
+    fn mcp_as(&self, client: &str) -> Mcp {
         let mut child = Self::cmd(&self.home, &self.vault, &self.repo)
             .arg("mcp")
             .stdin(Stdio::piped())
@@ -196,7 +199,7 @@ impl Pc {
             .unwrap();
         let (stdin, stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         let mut mcp = Mcp { child, stdin: Some(stdin), stdout, id: 0 };
-        let info = json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code"}, "capabilities": {}});
+        let info = json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": client}, "capabilities": {}});
         assert_eq!(mcp.request("initialize", info)["protocolVersion"], "2025-06-18");
         mcp
     }
@@ -543,6 +546,32 @@ fn sessions_have_names_and_nothing_is_left_behind() {
     until("left", || (!b.ok("brain_status", json!({})).contains("Online: anna")).then_some(()));
     let text = b.ok("msg_send", json!({"to": "anna/anmeldung-fertig", "text": "bye"}));
     assert!(text.contains("is closed"), "{text}");
+    anna.run(&["stop"]);
+}
+
+#[test]
+fn a_codex_session_is_back_after_the_service_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, anna, _ben) = team(dir.path());
+    let mut codex = anna.mcp_as("codex-mcp-client");
+    let meta = json!({
+        "x-codex-turn-metadata": {
+            "session_id": "cx-1",
+            "workspaces": { anna.repo.to_str().unwrap(): {} }
+        }
+    });
+    let answer = codex.request("tools/call", json!({"name": "brain_status", "arguments": {}, "_meta": meta}));
+    assert_eq!(answer["isError"], false, "{answer}");
+    let codex_line =
+        |status: String| status.lines().find(|line| line.starts_with("agent anna/codex-1 ")).map(str::to_string);
+    assert!(codex_line(anna.run(&["status"])).is_some(), "{}", anna.run(&["status"]));
+
+    // Like an update: the service is replaced and has no sessions in memory.
+    anna.run(&["stop"]);
+    anna.run(&["start"]);
+    until("online again", || anna.run(&["status"]).contains("online").then_some(()));
+    let line = until("codex session back", || codex_line(anna.run(&["status"])));
+    assert!(!line.contains("cannot be woken"), "{line}");
     anna.run(&["stop"]);
 }
 

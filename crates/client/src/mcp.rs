@@ -7,6 +7,7 @@ use anyhow::Result;
 use brainlink_proto::ipc::{Caller, Client, LocalReq, LocalRes};
 use brainlink_proto::rules;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +18,10 @@ pub fn run(kind: Option<String>) -> Result<()> {
     let ancestors = sys::ancestors();
     let program = ancestors.first().and_then(|pid| sys::program(*pid));
     let caller = Arc::new(Mutex::new(Caller { cwd, ancestors, program, ..Default::default() }));
+    // Codex has no waiting hook, so a Codex thread is reopened after a service
+    // restart through the session id from its MCP metadata. Remember which
+    // sessions already have an attachment that reconnects on its own.
+    let attached = Arc::new(Mutex::new(HashSet::new()));
     let mut stdin = std::io::stdin().lock();
     let mut line = String::new();
     loop {
@@ -58,7 +63,9 @@ pub fn run(kind: Option<String>) -> Result<()> {
             "tools/list" => reply(&id, json!({"tools": tools::definitions()}))?,
             "tools/call" => {
                 let mut caller = caller.lock().unwrap().clone();
-                codex_session(&mut caller, &params["_meta"]);
+                if codex_session(&mut caller, &params["_meta"]) {
+                    attach_codex(&attached, &caller);
+                }
                 if caller.session.is_none() {
                     caller.session = own_session(&caller);
                 }
@@ -87,13 +94,36 @@ fn own_session(caller: &Caller) -> Option<String> {
 
 /// Codex says with every call which session it is for. One Codex process may
 /// serve several sessions in different folders.
-fn codex_session(caller: &mut Caller, meta: &Value) {
+fn codex_session(caller: &mut Caller, meta: &Value) -> bool {
     let turn = &meta["x-codex-turn-metadata"];
-    if let Some(id) = turn["session_id"].as_str().or(meta["threadId"].as_str()) {
-        caller.session = Some(id.to_string());
-        if let Some(mut folders) = turn["workspaces"].as_object().map(|w| w.keys()).filter(|k| k.len() == 1) {
-            caller.cwd = folders.next().cloned().unwrap_or_default();
+    let Some(id) = turn["session_id"].as_str().or(meta["threadId"].as_str()) else { return false };
+    caller.session = Some(id.to_string());
+    if let Some(mut folders) = turn["workspaces"].as_object().map(|w| w.keys()).filter(|k| k.len() == 1) {
+        caller.cwd = folders.next().cloned().unwrap_or_default();
+    }
+    true
+}
+
+fn attach_codex(attached: &Mutex<HashSet<String>>, caller: &Caller) {
+    let Some(session) = &caller.session else { return };
+    let key = format!("{session}\0{}", caller.cwd);
+    if !attached.lock().unwrap().insert(key) {
+        return;
+    }
+    let caller = caller.clone();
+    std::thread::spawn(move || {
+        loop {
+            attach(caller.clone());
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
+    });
+}
+
+fn attach(caller: Caller) {
+    if let Ok(mut client) = Client::connect()
+        && client.send(&LocalReq::Attach { caller }).is_ok()
+    {
+        while client.recv().is_ok() {}
     }
 }
 
@@ -114,13 +144,9 @@ fn kind_of(client: &str) -> String {
 /// close and marks the agent as gone, even after a crash.
 fn stay_attached(caller: &Mutex<Caller>) {
     loop {
-        if let Ok(mut client) = Client::connect() {
-            let mut caller = caller.lock().unwrap().clone();
-            caller.session = own_session(&caller);
-            if client.send(&LocalReq::Attach { caller }).is_ok() {
-                while client.recv().is_ok() {}
-            }
-        }
+        let mut caller = caller.lock().unwrap().clone();
+        caller.session = own_session(&caller);
+        attach(caller);
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
