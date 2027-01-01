@@ -130,7 +130,9 @@ impl Settings {
                 });
             }
             section(ui, "Agents auf diesem PC", |ui| {
-                ui.label(weak("Verbindet Claude Code, Codex und OpenCode. Andere Einstellungen bleiben, vorher wird kopiert."));
+                ui.label(weak(
+                    "Verbindet Claude Code, Codex und OpenCode. Andere Einstellungen bleiben, vorher wird kopiert.",
+                ));
                 if ui.button("Agents verbinden").clicked() {
                     self.setup = Some("…".into());
                     link.run(For::Setup, &["setup"]);
@@ -151,25 +153,31 @@ impl Settings {
                     });
                 }
                 ui.horizontal(|ui| {
-                    let edit = TextEdit::singleline(&mut self.project_name).hint_text("Neues Projekt").desired_width(220.0);
+                    let edit =
+                        TextEdit::singleline(&mut self.project_name).hint_text("Neues Projekt").desired_width(220.0);
                     let enter = ui.add(edit).lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if (ui.button("Anlegen").clicked() || enter)
-                        && let Some(id) = rules::slug(&self.project_name) {
-                            let name = std::mem::take(&mut self.project_name);
-                            link.remote(For::Change, Req::ProjectCreate { id, name, keys: vec![] });
-                        }
+                        && let Some(id) = rules::slug(&self.project_name)
+                    {
+                        let name = std::mem::take(&mut self.project_name);
+                        link.remote(For::Change, Req::ProjectCreate { id, name, keys: vec![] });
+                    }
                 });
                 ui.label(small("Ordner verbinden: im Projektordner „brainlink link NAME“ ausführen."));
             });
             section(ui, "Einladen", |ui| {
-                ui.label(weak(format!("Lädt eine Person ins Projekt „{project}“ ein. Dein eigener Name fügt einen weiteren PC von dir hinzu.")));
+                let to = if project.is_empty() { String::new() } else { format!(" ins Projekt „{project}“") };
+                let own = "Dein eigener Name fügt einen weiteren PC von dir hinzu.";
+                ui.label(weak(format!("Lädt eine Person{to} ein. {own}")));
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut self.invite_name).hint_text("Name").desired_width(220.0));
                     if ui.button("Einladung erstellen").clicked()
-                        && let Some(user) = rules::slug(&self.invite_name) {
-                            let projects = if project.is_empty() { vec![] } else { vec![(project.to_string(), Access::Write)] };
-                            link.remote(For::Invite, Req::InviteCreate { user, owner: false, projects, ttl_hours: 48 });
-                        }
+                        && let Some(user) = rules::slug(&self.invite_name)
+                    {
+                        let projects =
+                            if project.is_empty() { vec![] } else { vec![(project.to_string(), Access::Write)] };
+                        link.remote(For::Invite, Req::InviteCreate { user, owner: false, projects, ttl_hours: 48 });
+                    }
                 });
                 if let Some(code) = &self.code {
                     ui.label(small("Gilt einmal, 48 Stunden lang. Nur über einen privaten Weg verschicken."));
