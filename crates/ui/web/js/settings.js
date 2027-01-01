@@ -2,6 +2,7 @@
 
 import { ask, forget, inApp, local } from "./api.js";
 import { h, outside } from "./core.js";
+import { frame, setFrame } from "./frame.js";
 import { changed, state } from "./store.js";
 import { attempt, button, segmented, snippet, toast } from "./parts.js";
 
@@ -109,7 +110,8 @@ export function settingsView() {
     title: "Einstellungen",
     paints: (run) => { paint = run; },
     render: () => h("div", { class: "page narrow" }, h("header", { class: "page-head" }, h("h1", {}, "Einstellungen")),
-      h("section", { class: "card" }, h("h2", {}, "Aussehen"), row("Farben", null, segmented({ auto: "Wie das System", light: "Hell", dark: "Dunkel" }, theme(), setTheme, "Farben"))),
+      h("section", { class: "card" }, h("h2", {}, "Aussehen"), row("Farben", null, segmented({ auto: "Wie das System", light: "Hell", dark: "Dunkel" }, theme(), setTheme, "Farben")),
+        inApp ? row("Titelleiste", "Beim Umschalten öffnet sich das Fenster kurz neu.", segmented({ system: "Vom System", own: "Von BrainLink" }, frame(), (value) => attempt(() => setFrame(value))(), "Titelleiste")) : ""),
       inApp ? [
         h("section", { class: "card" }, h("h2", {}, "Agents auf diesem PC"), h("p", { class: "weak" }, "Verbundene Agents lesen und schreiben hier von selbst mit."),
           agents == null ? h("div", { class: "skeleton" }) : agents.length ? agents.map((a) => row(AGENTS[a.id] ?? a.id, a.connected ? "verbunden" : a.found ? "gefunden, noch nicht verbunden" : "nicht installiert",

@@ -55,7 +55,9 @@ impl Server {
                 Say::Pick(id) => {
                     json!(["answer", id, picked(std::env::var_os("BRAINLINK_TEST_FOLDER").map(Into::into))])
                 }
-                Say::Dark(_) | Say::Close => return,
+                // Here the page is all there is, so it changes at once.
+                Say::Frame(own) => json!(["frame", {"own": own, "maximized": false}]),
+                Say::Dark(_) | Say::Window(_) | Say::Close => return,
             };
             let (listeners, waiting) = &mut *out.lock().unwrap();
             listeners.retain(|l| l.send(line.clone()).is_ok());

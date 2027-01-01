@@ -61,6 +61,27 @@
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 450 15px/1.55 Figtree, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
 #app { height: 100%; }
+[data-frame=own] body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+[data-frame=own] { --top: 36px; }
+[data-frame=own] .sidebar { padding-top: 6px; }
+
+/* --- the title bar of the app --- */
+
+.title-bar { display: flex; align-items: stretch; height: 36px; background: var(--side); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; }
+.title-bar span { flex: 1; min-width: 0; align-self: center; padding: 0 14px 0 152px; text-align: center; font-size: 13px; font-weight: 550; color: var(--weak); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title-bar button { display: grid; place-items: center; width: 46px; color: var(--weak); }
+.title-bar button:hover { background: var(--press); color: var(--text); }
+.title-bar .close:hover { background: #d93a30; color: #fff; }
+.edge { position: fixed; z-index: 200; }
+.edge.n, .edge.s { left: 0; right: 0; height: 4px; cursor: ns-resize; }
+.edge.e, .edge.w { top: 0; bottom: 0; width: 4px; cursor: ew-resize; }
+.edge.n, .edge.ne, .edge.nw { top: 0; }
+.edge.s, .edge.se, .edge.sw { bottom: 0; }
+.edge.e, .edge.ne, .edge.se { right: 0; }
+.edge.w, .edge.nw, .edge.sw { left: 0; }
+.edge.ne, .edge.se, .edge.sw, .edge.nw { width: 9px; height: 9px; }
+.edge.ne, .edge.sw { cursor: nesw-resize; }
+.edge.nw, .edge.se { cursor: nwse-resize; }
 h1, h2, h3, h4, p, ol, ul, figure, blockquote, pre { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
 h1 { font-size: 28px; line-height: 1.2; font-weight: 700; letter-spacing: -.022em; }
@@ -615,7 +636,7 @@ legend { padding: 0 0 6px; font-weight: 600; font-size: 14px; }
 }
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: fixed; z-index: 40; inset: 0 auto 0 0; width: 284px; transform: translateX(-102%); visibility: hidden; transition: transform .2s ease-out, visibility .2s; }
+  .sidebar { position: fixed; z-index: 40; inset: var(--top, 0px) auto 0 0; width: 284px; transform: translateX(-102%); visibility: hidden; transition: transform .2s ease-out, visibility .2s; }
   .drawer .sidebar { transform: none; visibility: visible; }
   .drawer .scrim { display: block; position: fixed; inset: 0; z-index: 30; background: rgb(4 6 8 / .55); animation: fade .2s; }
   .burger { display: inline-flex; margin-left: -8px; }

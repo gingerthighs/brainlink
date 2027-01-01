@@ -68,12 +68,13 @@ fn command() -> Command {
     cmd
 }
 
-/// After an update on Linux. On Windows the installer does this.
-pub fn restart() {
+/// After an update on Linux, where on Windows the installer does this, and for
+/// another title bar. `place` is the page to open.
+pub fn restart(place: &str) {
     // The program file was replaced, so the path may end in " (deleted)".
     if let Ok(exe) = std::env::current_exe() {
         let path = exe.to_string_lossy();
-        let _ = Command::new(path.trim_end_matches(" (deleted)")).spawn();
+        let _ = Command::new(path.trim_end_matches(" (deleted)")).arg(place).spawn();
     }
 }
 

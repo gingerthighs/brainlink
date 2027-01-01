@@ -145,6 +145,15 @@ async function run() {
   await until("dark", () => document.documentElement.dataset.theme === "dark");
   await click("Hell");
   await until("light", () => document.documentElement.dataset.theme === "light");
+
+  // The title bar of the app comes and goes, and its buttons have names.
+  if (all(".title-bar").length) throw new Error("the title bar is there without being asked for");
+  await click("Von BrainLink");
+  await until("title bar", () => all(".title-bar button").length === 3 && all(".title-bar span").some((e) => e.textContent.includes("Einstellungen")));
+  accessible();
+  await button("Fenster schließen");
+  await click("Vom System");
+  await until("no title bar", () => !all(".title-bar").length);
   await visit("#/privat", "Noch keine privaten Nachrichten");
   await gone("Gespeichert");
 }
