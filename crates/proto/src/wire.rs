@@ -98,6 +98,11 @@ pub enum Req {
         project: String,
         keys: Vec<String>,
     },
+    /// Whether free tasks go to idle agents by themselves.
+    ProjectDeal {
+        project: String,
+        on: bool,
+    },
     MemberSet {
         project: String,
         user: String,
@@ -151,11 +156,21 @@ pub enum Req {
         kind: String,
         project: String,
         git: GitRef,
+        /// What the session is called in its own program.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// The key of this session before its real one was known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
     AgentState {
         handle: String,
         state: AgentState,
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deaf: Option<bool>,
     },
     AgentList {
         project: Option<String>,
@@ -229,10 +244,11 @@ pub enum Req {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Working,
+    #[default]
     Idle,
     Gone,
 }
@@ -341,6 +357,9 @@ pub struct Project {
     pub keys: Vec<String>,
     #[serde(default)]
     pub members: Vec<(String, Access)>,
+    /// Free tasks go to idle agents by themselves. `None`: an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -383,8 +402,18 @@ pub struct Hit {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Agent {
-    /// `user/kind-number`, for example `anna/claude-1`.
+    /// Identifies the session for good: `user/kind-number`. Nobody has to read
+    /// it, people and agents see `name` and `address`.
     pub handle: String,
+    /// What the session is called in its own program, or empty.
+    #[serde(default)]
+    pub name: String,
+    /// How to write to it: `anna/login-rework`, made from the name.
+    #[serde(default)]
+    pub address: String,
+    /// Cannot be woken now. It reads messages with its next prompt.
+    #[serde(default)]
+    pub deaf: bool,
     pub kind: String,
     pub project: String,
     pub device: String,
@@ -394,6 +423,12 @@ pub struct Agent {
     #[serde(default)]
     pub git: GitRef,
     pub seen: i64,
+}
+
+impl Agent {
+    pub fn address(&self) -> &str {
+        if self.address.is_empty() { &self.handle } else { &self.address }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

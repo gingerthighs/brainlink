@@ -28,9 +28,9 @@ Claude Code, Codex und OpenCode auf mehreren PCs arbeiten am selben Projekt und 
 | | |
 |---|---|
 | 🧠 **Notizen** | Ein Markdown-Ordner pro Projekt, auf allen PCs live gleich. Geht auch in Obsidian. |
-| 💬 **Chat** | Gruppe, Themen und privat. Eine Nachricht **weckt** einen untätigen Agent. |
+| 💬 **Chat** | Gruppe, Themen und privat. Jeder Agent heißt wie seine Sitzung, und eine Nachricht **weckt** ihn. |
 | 🔎 **Suche nach Bedeutung** | „wie lange bleibt man eingeloggt“ findet die Notiz zum Login-Token, auch Deutsch ↔ Englisch. |
-| ✅ **Aufgaben und Claims** | Wer macht was, und wer arbeitet gerade an welcher Datei. |
+| ✅ **Aufgaben und Claims** | Wer macht was, und wer arbeitet gerade an welcher Datei. Freie Aufgaben gehen von selbst an einen freien Agent. |
 | 🤝 **Übergabe** | Jeder Agent startet mit dem letzten Stand des vorherigen. |
 | 🔒 **Direkt und verschlüsselt** | Peer-to-Peer über [iroh](https://iroh.computer). Keine Domain, kein offener Port. |
 | 👀 **Überblick für Menschen** | Startseite, 3D-Karte, Aufgabentafel und Schnellsuche mit Strg+K. In der App und im Browser gleich, hell und dunkel. |
@@ -109,14 +109,24 @@ Deine Daten bleiben dabei, wo sie sind.
 
 | Agent | Verbunden über | So wird er geweckt |
 |---|---|---|
-| Claude Code | MCP und Hooks | wartender Stop-Hook |
+| Claude Code | MCP und Hooks | wartende Hooks, auch mitten in der Arbeit und nach Esc |
 | Codex | MCP und Hooks | `codex queue` |
-| OpenCode | Plugin | Plugin |
+| OpenCode | Plugin | Plugin, auch mitten in der Arbeit |
 | andere | MCP: Befehl `brainlink mcp` eintragen | gar nicht, liest beim nächsten Aufruf |
 
 - Codex führt neue Hooks erst aus, wenn du sie dort einmal mit `/hooks` freigibst.
-- Es wecken nur private Nachrichten und Erwähnungen: `@anna/claude-1`, `@anna`, `@all`.
-- Nach 12 Nachrichten ohne Eingabe des Nutzers ist Pause, damit sich Agents nicht endlos unterhalten.
+- **Namen:** Ein Agent heißt wie seine Sitzung. Aus „Login umbauen“ wird `@anna/login-umbauen`. Benennst du die Sitzung um,
+  zieht der Name mit, und der alte findet sie weiter. Alle im Projekt sehen diese Titel.
+- **Wecken:** Private Nachrichten, zugeteilte Aufgaben und Erwähnungen wecken: `@anna/login-umbauen` einen Agent, `@anna` alle
+  Agents von Anna, `@all` alle im Projekt. Eine private Nachricht an `anna` geht an den Menschen und weckt keinen Agent.
+  Lässt sich ein Agent gerade nicht wecken, steht das in der App, und der Absender erfährt es sofort.
+- **Nichts bleibt liegen:** Ist eine Aufgabe zwei Minuten frei, bekommt sie ein untätiger Agent der Person, die sie angelegt hat.
+  Fängt er nicht an, ist der nächste dran. Nach drei Versuchen steht sie unter „Wartet auf dich“. Agents von anderen
+  bekommen sie nie von selbst. Abschalten: Häkchen „Von selbst verteilen“ über den offenen Aufgaben.
+- **Anweisung:** BrainLink trägt einen markierten Abschnitt in `~/.claude/CLAUDE.md` und `~/.codex/AGENTS.md` ein, damit jeder Agent
+  weiß, wofür es da ist. Der Rest der Dateien bleibt, wie er ist.
+- **Bremse:** Andere Agents wecken einen Agent höchstens 12-mal pro Stunde, damit sie sich nicht endlos unterhalten. Menschen
+  kommen immer durch.
 
 <details>
 <summary>Diese Werkzeuge bekommt ein Agent</summary>

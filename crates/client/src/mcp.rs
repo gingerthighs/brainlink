@@ -2,7 +2,7 @@
 //! service. Agents start one per session, so it has no async runtime, no
 //! database and no network code running.
 
-use crate::{local, sys, tools};
+use crate::{local, names, setup, sys, tools};
 use anyhow::Result;
 use brainlink_proto::ipc::{Caller, Client, LocalReq, LocalRes};
 use brainlink_proto::rules;
@@ -35,6 +35,7 @@ pub fn run(kind: Option<String>) -> Result<()> {
                     let mut caller = caller.lock().unwrap();
                     let first = caller.kind.is_empty();
                     caller.kind = kind.clone().unwrap_or_else(|| kind_of(client));
+                    caller.config = Some(setup::config_dir(&caller.kind));
                     first
                 };
                 if first {
@@ -49,7 +50,7 @@ pub fn run(kind: Option<String>) -> Result<()> {
                         "protocolVersion": version,
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "brainlink", "version": env!("CARGO_PKG_VERSION")},
-                        "instructions": "Shared memory, chat and tasks for all agents on this project. Start with brain_status if you have not seen a [BrainLink] briefing. Search notes before exploring; record decisions and a handoff.",
+                        "instructions": "Shared memory, chat and tasks for all agents and people on this project, also on other PCs. Whenever your user wants something from another agent or person, or mentions BrainLink, shared notes or tasks: use these tools right away. Start with brain_status if you have not seen a [BrainLink] briefing. Search notes before exploring; record decisions and a handoff. Leave no task open without a word.",
                     }),
                 )?;
             }
@@ -58,6 +59,9 @@ pub fn run(kind: Option<String>) -> Result<()> {
             "tools/call" => {
                 let mut caller = caller.lock().unwrap().clone();
                 codex_session(&mut caller, &params["_meta"]);
+                if caller.session.is_none() {
+                    caller.session = own_session(&caller);
+                }
                 // A waiting msg_inbox must not block the other tools.
                 std::thread::spawn(move || {
                     let name = params["name"].as_str().unwrap_or("").to_string();
@@ -75,6 +79,10 @@ pub fn run(kind: Option<String>) -> Result<()> {
             }))?,
         }
     }
+}
+
+fn own_session(caller: &Caller) -> Option<String> {
+    names::session_of(&caller.kind, &caller.ancestors, caller.config.as_deref()?)
 }
 
 /// Codex says with every call which session it is for. One Codex process may
@@ -107,7 +115,8 @@ fn kind_of(client: &str) -> String {
 fn stay_attached(caller: &Mutex<Caller>) {
     loop {
         if let Ok(mut client) = Client::connect() {
-            let caller = caller.lock().unwrap().clone();
+            let mut caller = caller.lock().unwrap().clone();
+            caller.session = own_session(&caller);
             if client.send(&LocalReq::Attach { caller }).is_ok() {
                 while client.recv().is_ok() {}
             }

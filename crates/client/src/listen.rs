@@ -64,6 +64,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(service: Arc<Service>, stream:
             LocalReq::Watch => return watch(&service, &mut reader, &mut writer).await,
             LocalReq::Attach { caller } => {
                 write(&mut writer, &LocalRes::Ok).await?;
+                // After a restart of the service, this is the first sign of an agent.
+                if caller.session.is_some() {
+                    let _ = service.open(&caller).await;
+                }
                 let mut rest = Vec::new();
                 let _ = reader.read_to_end(&mut rest).await;
                 if let Some(pid) = caller.ancestors.first() {
@@ -71,12 +75,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(service: Arc<Service>, stream:
                 }
                 return Ok(());
             }
-            LocalReq::Wait { caller, seconds } => {
+            LocalReq::Wait { caller, seconds, busy } => {
                 let Some(s) = service.open(&caller).await.unwrap_or_default() else {
                     write(&mut writer, &LocalRes::Nothing).await?;
                     continue;
                 };
-                service.set_state(&s.key, AgentState::Idle, None);
+                service.set_state(&s.key, if busy { AgentState::Working } else { AgentState::Idle }, None);
+                let _listening = service.listen(&s.key);
                 let mut probe = [0u8; 1];
                 let res = tokio::select! {
                     res = service.wait(&s.key, Duration::from_secs(seconds)) => res?,
@@ -84,9 +89,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(service: Arc<Service>, stream:
                     _ = reader.read(&mut probe) => return Ok(()),
                 };
                 let res = match res {
-                    Some(list) => {
+                    Some(text) => {
                         service.set_state(&s.key, AgentState::Working, None);
-                        LocalRes::Text { text: tools::format_messages(&service, &list) }
+                        LocalRes::Text { text }
                     }
                     None => LocalRes::Nothing,
                 };
@@ -198,14 +203,14 @@ async fn handle(service: &Arc<Service>, req: LocalReq) -> Result<LocalRes> {
 /// Otherwise the agent just finished, and only a message meant for it counts.
 async fn poll(service: &Arc<Service>, caller: &Caller, human: bool) -> Result<LocalRes> {
     let Some(s) = service.open(caller).await? else { return Ok(LocalRes::Text { text: String::new() }) };
-    let list = if human {
+    let text = if human {
         service.human(&s.key);
-        service.take(&s.key)?
+        let list = service.take(&s.key)?;
+        if list.is_empty() { String::new() } else { tools::format_messages(service, &list) }
     } else {
         service.wake(&s.key)?.unwrap_or_default()
     };
-    let working = human || !list.is_empty();
+    let working = human || !text.is_empty();
     service.set_state(&s.key, if working { AgentState::Working } else { AgentState::Idle }, None);
-    let text = if list.is_empty() { String::new() } else { tools::format_messages(service, &list) };
     Ok(LocalRes::Text { text })
 }

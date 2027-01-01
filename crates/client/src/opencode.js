@@ -53,17 +53,24 @@ async function setup(ctx) {
   // The terminal UI loads plugins too, but only the server has sessions.
   if (typeof ctx?.event?.subscribe !== "function" || typeof ctx.session?.get !== "function") return () => {};
   const sessions = new Map(); // session id -> { root, cwd }
+  const titles = new Map(); // session id -> what the user calls it
   const open = new Set(); // sessions that belong to a BrainLink project
   const waiting = new Map(); // session id -> AbortController
   const warnings = new Map(); // tool call id -> text
   const end = new AbortController();
 
+  async function look(id) {
+    const res = await ctx.session.get({ sessionID: id });
+    const info = res?.data ?? res;
+    // Until OpenCode finds a title, it writes the date there.
+    if (info?.title && !/^(New|Child) session - \d/.test(info.title)) titles.set(id, info.title);
+    return info;
+  }
   /** Subagents act in the name of the session that started them. */
   async function find(id) {
     let known = sessions.get(id);
     if (known) return known;
-    const res = await ctx.session.get({ sessionID: id });
-    const info = res?.data ?? res;
+    const info = await look(id);
     const cwd = info?.location?.directory ?? info?.directory ?? ctx.location?.directory ?? process.cwd();
     known = info?.parentID ? { root: (await find(info.parentID)).root, cwd } : { root: id, cwd };
     sessions.set(id, known);
@@ -71,7 +78,7 @@ async function setup(ctx) {
   }
   async function caller(id) {
     const { root, cwd } = await find(id);
-    return { kind: "opencode", session: root, cwd, ancestors: [process.pid] };
+    return { kind: "opencode", session: root, cwd, ancestors: [process.pid], name: titles.get(root) };
   }
   async function text(req) {
     try {
@@ -81,19 +88,24 @@ async function setup(ctx) {
     }
   }
 
-  async function wait(id) {
+  /** `busy`: the session works, and gets to see the news in between. */
+  async function wait(id, busy) {
     if (!open.has(id) || end.signal.aborted) return;
     waiting.get(id)?.abort();
     const control = new AbortController();
     waiting.set(id, control);
-    try {
-      const res = await call({ op: "wait", caller: await caller(id), seconds: 12 * 3600 }, control.signal);
-      if (res.type === "text" && !control.signal.aborted) await ctx.session.synthetic({ sessionID: id, text: res.text });
-    } catch {
-      // Aborted, or the service restarted. The next turn waits again.
-    } finally {
-      if (waiting.get(id) === control) waiting.delete(id);
+    while (!control.signal.aborted && !end.signal.aborted) {
+      try {
+        await look(id).catch(() => {});
+        const res = await call({ op: "wait", caller: await caller(id), seconds: 7 * 24 * 3600, busy }, control.signal);
+        if (res.type === "text" && !control.signal.aborted) await ctx.session.synthetic({ sessionID: id, text: res.text });
+        break;
+      } catch {
+        // Aborted, or an update replaces the service. Then it is back soon.
+        if (!control.signal.aborted) await sleep(3000);
+      }
     }
+    if (waiting.get(id) === control) waiting.delete(id);
   }
 
   const disposers = [];
@@ -115,6 +127,7 @@ async function setup(ctx) {
     }
     const news = await text({ op: "poll", caller: await caller(id), human: true });
     if (news) await ctx.session.synthetic({ sessionID: id, text: news, resume: false });
+    void wait(id, true);
   });
 
   await hook(ctx.tool, "execute.before", async (event) => {
@@ -186,7 +199,7 @@ async function setup(ctx) {
       for await (const event of ctx.event.subscribe({ signal: end.signal })) {
         const id = (event.data ?? event.properties)?.sessionID;
         if (!id || !open.has(id)) continue;
-        if (/^session\.execution\.(succeeded|failed|interrupted)$/.test(event.type)) void wait(id);
+        if (/^session\.execution\.(succeeded|failed|interrupted)$/.test(event.type)) void wait(id, false);
         else if (event.type === "session.deleted") {
           open.delete(id);
           waiting.get(id)?.abort();

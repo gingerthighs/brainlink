@@ -3,6 +3,7 @@ mod hooks;
 mod listen;
 mod local;
 mod mcp;
+mod names;
 mod net;
 mod secrets;
 mod service;
@@ -140,7 +141,9 @@ fn status() -> Result<()> {
         println!("project {} ({})", p.id, members.join(", "));
     }
     for a in &s.sessions {
-        println!("agent {} in {}", a.handle, a.project);
+        let name = if a.name.is_empty() { String::new() } else { format!("  ({})", a.name) };
+        let asleep = if a.deaf { ", cannot be woken before its next prompt" } else { "" };
+        println!("agent {} in {}{asleep}{name}", a.address(), a.project);
     }
     for w in &s.warnings {
         println!("! {w}");
@@ -183,8 +186,15 @@ fn service() -> Result<()> {
     // One thread is plenty for a handful of agents.
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let service = service::Service::new(home).await?;
+        let version = Some(env!("CARGO_PKG_VERSION").to_string());
+        if service.store().get("setup")? != version {
+            let problem = setup::refresh().err().map(|e| format!("agents could not be set up again: {e:#}"));
+            service.warn("#setup", problem);
+            service.store().set("setup", env!("CARGO_PKG_VERSION"))?;
+        }
         let connection = tokio::spawn(service.clone().run_connection());
         tokio::spawn(service.clone().run_codex());
+        tokio::spawn(service.clone().run_rounds());
         let watcher = tokio::spawn(service.clone().run_watcher());
         let result = tokio::select! {
             r = listen::listen(service.clone()) => r.context("local link"),

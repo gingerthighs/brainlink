@@ -27,6 +27,12 @@ pub struct Caller {
     /// Program file of the agent, needed to send messages to Codex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Folder with the settings of the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<PathBuf>,
+    /// What the session is called, if the caller was told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,10 +75,13 @@ pub enum LocalReq {
     Woken {
         caller: Caller,
     },
-    /// Blocks until a message should wake the session.
+    /// Blocks until a message or a task should wake the session. `busy`: it is
+    /// working, and gets to see the news in the middle of that.
     Wait {
         caller: Caller,
         seconds: u64,
+        #[serde(default)]
+        busy: bool,
     },
     /// Warns if somebody else has claimed one of the files.
     BeforeEdit {

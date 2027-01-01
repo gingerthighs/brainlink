@@ -104,7 +104,10 @@ pub async fn serve(data: &Path) -> Result<()> {
                     drop(slot);
                 });
             }
-            _ = tick.tick() => server.sign_of_life(&endpoint)?,
+            _ = tick.tick() => {
+                server.sign_of_life(&endpoint)?;
+                server.deal();
+            }
             _ = &mut stop => break,
         }
     }
@@ -159,6 +162,17 @@ impl Server {
 
     fn publish(&self, to: Audience, event: Event) {
         let _ = self.events.send((to, event));
+    }
+
+    fn deal(&self) {
+        match self.db().deal(now_ms()) {
+            Ok(tasks) => {
+                for task in tasks {
+                    self.publish(Audience::Project(task.project.clone()), Event::Task(task));
+                }
+            }
+            Err(Fail(_, message)) => eprintln!("tasks could not be handed out: {message}"),
+        }
     }
 
     fn sign_of_life(&self, endpoint: &Endpoint) -> Result<()> {
@@ -293,6 +307,11 @@ impl Server {
                 self.publish(project_event(&project), Event::ProjectsChanged);
                 Res::Ok
             }
+            Req::ProjectDeal { project, on } => {
+                db.set_deal(s, &project, on)?;
+                self.publish(project_event(&project), Event::ProjectsChanged);
+                Res::Ok
+            }
             Req::MemberSet { project, user, access } => {
                 db.set_member(s, &project, &user, access)?;
                 self.publish(Audience::Everybody, Event::ProjectsChanged);
@@ -345,13 +364,13 @@ impl Server {
             }
             Req::Search { project, query, limit } => Res::Hits { hits: db.search(s, &project, &query, limit)? },
 
-            Req::AgentRegister { key, kind, project, git } => {
-                let agent = db.register(s, &key, &kind, &project, &git)?;
+            Req::AgentRegister { key, kind, project, git, name, was } => {
+                let agent = db.register(s, &key, &kind, &project, &git, name.as_deref(), was.as_deref())?;
                 self.publish(project_event(&project), Event::Agent(agent.clone()));
                 Res::Agent(agent)
             }
-            Req::AgentState { handle, state, note } => {
-                let agent = db.agent_state(s, &handle, state, note.as_deref())?;
+            Req::AgentState { handle, state, note, name, deaf } => {
+                let agent = db.agent_state(s, &handle, state, note.as_deref(), name.as_deref(), deaf)?;
                 self.publish(project_event(&agent.project), Event::Agent(agent.clone()));
                 Res::Agent(agent)
             }

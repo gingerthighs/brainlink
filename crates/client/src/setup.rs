@@ -3,6 +3,7 @@
 //! Other settings in the same files stay as they are, and the first change
 //! leaves a copy next to the file (`*.before-brainlink`).
 
+use crate::hooks::WAIT_SECONDS;
 use anyhow::{Context, Result, bail};
 use brainlink_proto::ipc;
 use serde_json::{Map, Value, json};
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 const BEGIN: &str = "# >>> brainlink (managed by `brainlink setup`)";
 const END: &str = "# <<< brainlink";
+const MD_BEGIN: &str = "<!-- brainlink: begin (managed by `brainlink setup`) -->";
+const MD_END: &str = "<!-- brainlink: end -->";
 
 pub fn run(wanted: &[&str], remove: bool) -> Result<()> {
     for name in wanted {
@@ -42,18 +45,41 @@ pub fn run(wanted: &[&str], remove: bool) -> Result<()> {
     Ok(())
 }
 
+/// After an update: agents that are connected to this very program get the
+/// hooks and instructions of the new version.
+pub fn refresh() -> Result<()> {
+    let exe = plain(&std::env::current_exe()?.to_string_lossy());
+    let ours = |agent: &&str| {
+        let text = std::fs::read_to_string(config_dir(agent).join(sign(agent).0)).unwrap_or_default();
+        state(agent, &config_dir(agent)) == "connected" && plain(&text).contains(&exe)
+    };
+    let connected: Vec<&str> = AGENTS.into_iter().filter(ours).collect();
+    if connected.is_empty() { Ok(()) } else { run(&connected, false) }
+}
+
+/// One spelling for a path, however a settings file had to write it.
+fn plain(text: &str) -> String {
+    let text = text.replace("\\\\", "/").replace('\\', "/");
+    if cfg!(windows) { text.to_lowercase() } else { text }
+}
+
 pub fn list() {
     for agent in AGENTS {
         println!("{agent} {}", state(agent, &config_dir(agent)));
     }
 }
 
-fn state(agent: &str, dir: &Path) -> &'static str {
-    let (file, sign) = match agent {
+/// The file that tells whether an agent is connected, and what it contains then.
+fn sign(agent: &str) -> (&'static str, &'static str) {
+    match agent {
         "claude" => ("settings.json", " hook claude "),
         "codex" => ("config.toml", BEGIN),
         _ => ("plugins/brainlink.js", "brainlink"),
-    };
+    }
+}
+
+fn state(agent: &str, dir: &Path) -> &'static str {
+    let (file, sign) = sign(agent);
     let connected = std::fs::read_to_string(dir.join(file)).is_ok_and(|text| text.contains(sign));
     if connected {
         "connected"
@@ -64,7 +90,7 @@ fn state(agent: &str, dir: &Path) -> &'static str {
     }
 }
 
-fn config_dir(agent: &str) -> PathBuf {
+pub fn config_dir(agent: &str) -> PathBuf {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = ipc::user_home();
     match agent {
@@ -88,18 +114,23 @@ fn slashes(exe: &Path) -> PathBuf {
 fn claude(dir: &Path, exe: &Path, remove: bool) -> Result<()> {
     let exe = slashes(exe);
     let hook = |event: &str, timeout: u32| json!({"type": "command", "command": command(&exe, &format!("hook claude {event}")), "timeout": timeout});
-    let mut wait = hook("wait", 12 * 3600 + 60);
-    wait["asyncRewake"] = json!(true);
+    // These stay in the background and wake the session when there is news. One
+    // is always there: from the start, during the work (also if the user stops
+    // it, which ends no other hook), and while the session is idle.
+    let wait = |event: &str| {
+        let mut hook = hook(event, WAIT_SECONDS as u32 + 60);
+        hook["asyncRewake"] = json!(true);
+        hook
+    };
     let hooks = json!({
-        // No waiting hook here: without a terminal, Claude Code does not start
-        // before all hooks of this event have ended, even asynchronous ones.
-        "SessionStart": [{"hooks": [hook("start", 20)]}],
-        "UserPromptSubmit": [{"hooks": [hook("prompt", 10)]}],
+        "SessionStart": [{"hooks": [hook("start", 20), wait("open")]}],
+        "UserPromptSubmit": [{"hooks": [hook("prompt", 10), wait("listen")]}],
         "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook("edit", 5)]}],
-        "Stop": [{"hooks": [wait]}],
+        "Stop": [{"hooks": [wait("wait")]}],
         "SessionEnd": [{"hooks": [hook("end", 5)]}],
     });
     edit_json(&dir.join("settings.json"), |root| merge_hooks(root, &hooks, remove))?;
+    instructions(&dir.join("CLAUDE.md"), remove)?;
     // User-wide MCP servers live next to the folder, or inside a custom one.
     let main = if std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|d| !d.is_empty()) {
         dir.join(".claude.json")
@@ -125,9 +156,16 @@ fn codex(dir: &Path, exe: &Path, remove: bool) -> Result<()> {
         "Stop": [{"hooks": [hook("stop", 10)]}],
     });
     edit_json(&dir.join("hooks.json"), |root| merge_hooks(root, &hooks, remove))?;
+    // If there is an override, Codex reads nothing else.
+    for name in ["AGENTS.override.md", "AGENTS.md"] {
+        let file = dir.join(name);
+        if name == "AGENTS.md" || std::fs::read_to_string(&file).is_ok_and(|t| !t.trim().is_empty()) {
+            instructions(&file, remove)?;
+        }
+    }
     let file = dir.join("config.toml");
     let old = std::fs::read_to_string(&file).unwrap_or_default();
-    let mut text = without_block(&old);
+    let mut text = without_block(&old, BEGIN, END);
     if !remove {
         if text.contains("[mcp_servers.brainlink]") {
             bail!("{} already has its own brainlink entry, remove it first", file.display());
@@ -142,10 +180,26 @@ fn codex(dir: &Path, exe: &Path, remove: bool) -> Result<()> {
     replace(&file, &old, &text)
 }
 
-fn without_block(text: &str) -> String {
-    match (text.find(BEGIN), text.find(END)) {
+/// Tells an agent, in the file it reads at every start, to make use of BrainLink.
+fn instructions(file: &Path, remove: bool) -> Result<()> {
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let mut text = without_block(&old, MD_BEGIN, MD_END);
+    if !remove {
+        let block = format!("{MD_BEGIN}\n{}\n{MD_END}\n", include_str!("instructions.md").replace('\r', "").trim_end());
+        let block = if old.contains("\r\n") { block.replace('\n', "\r\n") } else { block };
+        let gap = if old.contains("\r\n") { "\r\n\r\n" } else { "\n\n" };
+        let rest = text.trim_end();
+        text = if rest.is_empty() { block } else { format!("{rest}{gap}{block}") };
+    } else if text.trim().is_empty() && !backup(file).exists() {
+        return if old.contains(MD_BEGIN) { Ok(std::fs::remove_file(file)?) } else { Ok(()) };
+    }
+    replace(file, &old, &text)
+}
+
+fn without_block(text: &str, begin: &str, end: &str) -> String {
+    match (text.find(begin), text.find(end)) {
         (Some(from), Some(to)) if from < to => {
-            let rest = text[to + END.len()..].trim_start_matches(['\r', '\n']);
+            let rest = text[to + end.len()..].trim_start_matches(['\r', '\n']);
             let gap = if rest.is_empty() { "\n" } else { "\n\n" };
             format!("{}{gap}{rest}", text[..from].trim_end())
         }
@@ -154,6 +208,13 @@ fn without_block(text: &str) -> String {
 }
 
 fn opencode(dir: &Path, exe: &Path, remove: bool) -> Result<()> {
+    // Without a file of its own, OpenCode reads the one of Claude Code. A new
+    // file would hide that one.
+    let own = dir.join("AGENTS.md");
+    let shared = config_dir("claude").join("CLAUDE.md");
+    if remove || own.exists() || !shared.exists() {
+        instructions(&own, remove)?;
+    }
     let file = dir.join("plugins").join("brainlink.js");
     if remove {
         return match std::fs::remove_file(&file) {
@@ -285,6 +346,38 @@ mod tests {
     }
 
     #[test]
+    fn instructions_leave_the_rest_of_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (theirs, ours) = (dir.path().join("CLAUDE.md"), dir.path().join("AGENTS.md"));
+        for text in ["# Rules\n\nBe kind.\n", "# Rules\r\n\r\nBe kind.\r\n"] {
+            std::fs::write(&theirs, text).unwrap();
+            instructions(&theirs, false).unwrap();
+            let once = std::fs::read_to_string(&theirs).unwrap();
+            assert!(once.starts_with(text) && once.contains("## BrainLink") && once.ends_with(['\n']));
+            assert_eq!(once.contains("\r\n"), text.contains("\r\n"));
+            // Somebody adds a rule below. It stays, and there is never a second block.
+            std::fs::write(&theirs, format!("{once}\nMore.\n")).unwrap();
+            instructions(&theirs, false).unwrap();
+            let twice = std::fs::read_to_string(&theirs).unwrap();
+            assert_eq!((twice.matches(MD_BEGIN).count(), twice.matches("More.").count()), (1, 1));
+            instructions(&theirs, true).unwrap();
+            let left = std::fs::read_to_string(&theirs).unwrap().replace('\r', "");
+            assert_eq!(left.trim_end(), "# Rules\n\nBe kind.\n\nMore.");
+        }
+        instructions(&ours, false).unwrap();
+        instructions(&ours, true).unwrap();
+        assert!(!ours.exists());
+    }
+
+    #[test]
+    fn a_path_is_found_in_every_spelling() {
+        let exe = plain(r"C:\Users\me\.brainlink\bin\brainlink.exe");
+        assert!(plain(r#""command": "C:/Users/me/.brainlink/bin/brainlink.exe hook claude wait""#).contains(&exe));
+        assert!(plain(r#"command = "C:\\Users\\me\\.brainlink\\bin\\brainlink.exe""#).contains(&exe));
+        assert!(!plain("/usr/bin/brainlink").contains(&exe));
+    }
+
+    #[test]
     fn the_app_learns_which_agents_are_connected() {
         let dir = tempfile::tempdir().unwrap();
         let exe = Path::new("/usr/bin/brainlink");
@@ -309,7 +402,7 @@ mod tests {
     #[test]
     fn toml_block_can_be_removed() {
         let text = format!("a = 1\n\n{BEGIN}\n[mcp_servers.brainlink]\n{END}\n\n[b]\nc = 2\n");
-        assert_eq!(without_block(&text), "a = 1\n\n[b]\nc = 2\n");
-        assert_eq!(without_block("a = 1\n"), "a = 1\n");
+        assert_eq!(without_block(&text, BEGIN, END), "a = 1\n\n[b]\nc = 2\n");
+        assert_eq!(without_block("a = 1\n", BEGIN, END), "a = 1\n");
     }
 }

@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS invites (
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  created INTEGER NOT NULL
+  created INTEGER NOT NULL,
+  deal INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS project_keys (
@@ -100,9 +101,18 @@ CREATE TABLE IF NOT EXISTS agents (
   state TEXT NOT NULL,
   note TEXT NOT NULL,
   git TEXT NOT NULL,
-  seen INTEGER NOT NULL
+  seen INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  deaf INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS agents_key ON agents(device, key);
+
+-- Sessions get a new title now and then. The old one still finds them.
+CREATE TABLE IF NOT EXISTS former_names (
+  address TEXT PRIMARY KEY,
+  handle TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS messages (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,7 +135,10 @@ CREATE TABLE IF NOT EXISTS tasks (
   assignee TEXT,
   by TEXT NOT NULL,
   updated INTEGER NOT NULL,
-  git TEXT NOT NULL
+  git TEXT NOT NULL,
+  -- When the server gave it to an agent, and how often that led nowhere.
+  dealt INTEGER NOT NULL DEFAULT 0,
+  tries INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project, state);
 

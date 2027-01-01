@@ -12,9 +12,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast};
 
-/// An agent may be woken this often before its user has to say something.
-/// It stops two agents from thanking each other all night.
-const MAX_WAKES: u32 = 12;
+/// Agents may wake another one this often per hour, unless a person says
+/// something. It stops two agents from thanking each other all night.
+const MAX_WAKES: usize = 12;
+const HOUR: i64 = 3_600_000;
+/// An agent that stops in the middle of a task is reminded after this time.
+const REMIND_AFTER: i64 = 10 * 60_000;
+/// How often names and forgotten tasks are looked at.
+const ROUND: Duration = Duration::from_secs(10);
 /// Files an agent edits are claimed for this long.
 const EDIT_CLAIM_MINUTES: u32 = 30;
 
@@ -26,6 +31,10 @@ pub struct Service {
     me: Mutex<Option<Me>>,
     pub sessions: Mutex<Vec<Session>>,
     claims: Mutex<HashMap<String, Vec<Claim>>>,
+    /// Unfinished tasks per project.
+    tasks: Mutex<HashMap<String, Vec<Task>>>,
+    /// All agents by handle, also those that ended: messages carry their names.
+    agents: Mutex<HashMap<String, Agent>>,
     warnings: Mutex<BTreeMap<String, String>>,
     /// Agents that wrote a note which is not sent yet.
     pub authors: Mutex<HashMap<(String, String), (String, GitRef)>>,
@@ -42,26 +51,38 @@ pub struct Service {
     pub stop: Notify,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Session {
     /// `kind:session-id`, stable when a session is resumed.
     pub key: String,
+    /// An earlier key, until the server knows the new one.
+    pub was: Option<String>,
     pub kind: String,
     /// `None` until the server was reachable once.
     pub handle: Option<String>,
+    pub name: Option<String>,
     pub project: String,
     pub cwd: PathBuf,
     pub ancestors: Vec<u32>,
     pub program: Option<String>,
+    pub config: PathBuf,
     pub state: AgentState,
     pub note: String,
     pub git: GitRef,
     /// Last chat message this session has seen.
     pub cursor: i64,
-    /// Times it was woken since its user last typed something.
-    pub wakes: u32,
+    /// When other agents woke it since a person last said something.
+    pub wakes: Vec<i64>,
     /// Number of the newest waiting hook. Older ones give up.
     pub waiter: u64,
+    /// Hooks that wait right now. Without one, nothing can wake the session.
+    pub listening: u32,
+    /// The last thing the server heard about that.
+    pub deaf: Option<bool>,
+    /// Codex did not take the last message.
+    pub refused: bool,
+    /// Tasks it was told about, with the version it has seen.
+    pub told: HashMap<i64, i64>,
     pub warned: HashSet<String>,
     pub active: i64,
 }
@@ -89,6 +110,8 @@ impl Service {
             me: Mutex::new(me),
             sessions: Mutex::default(),
             claims: Mutex::default(),
+            tasks: Mutex::default(),
+            agents: Mutex::default(),
             warnings: Mutex::default(),
             authors: Mutex::default(),
             sync_lock: tokio::sync::Mutex::new(()),
@@ -149,6 +172,7 @@ impl Service {
         let me = self.me();
         let (path, rtt_ms) = self.net.path();
         let sessions = self.sessions.lock().unwrap();
+        let agents = self.agents.lock().unwrap();
         Status {
             version: env!("CARGO_PKG_VERSION").into(),
             joined: self.net.joined(),
@@ -163,8 +187,11 @@ impl Service {
             sessions: sessions
                 .iter()
                 .filter_map(|s| {
+                    let handle = s.handle.clone()?;
                     Some(Agent {
-                        handle: s.handle.clone()?,
+                        address: agents.get(&handle).map(|a| a.address.clone()).unwrap_or_default(),
+                        name: s.name.clone().unwrap_or_default(),
+                        handle,
                         kind: s.kind.clone(),
                         project: s.project.clone(),
                         device: String::new(),
@@ -172,6 +199,7 @@ impl Service {
                         note: s.note.clone(),
                         git: s.git.clone(),
                         seen: s.active,
+                        deaf: self.deaf(s),
                     })
                 })
                 .collect(),
@@ -234,10 +262,15 @@ impl Service {
                     self.load_me().await?;
                     for project in self.project_ids().iter().filter(|p| !before.contains(p)) {
                         self.load_claims(project).await?;
+                        self.load_tasks(project).await?;
                         self.spawn_full_sync(project);
                     }
                 }
-                Event::Agent(_) | Event::Task(_) => {}
+                Event::Agent(agent) => self.meet(agent),
+                Event::Task(task) => {
+                    self.put_task(task);
+                    self.bell.notify_waiters();
+                }
             }
             let _ = self.events.send(Some(event));
         }
@@ -270,6 +303,40 @@ impl Service {
             self.claims.lock().unwrap().insert(project.into(), claims);
         }
         Ok(())
+    }
+
+    async fn load_tasks(&self, project: &str) -> Result<()> {
+        let req = Req::TaskList { project: project.into(), include_done: false };
+        if let Res::Tasks { tasks } = self.ask(&req).await? {
+            self.tasks.lock().unwrap().insert(project.into(), tasks);
+        }
+        Ok(())
+    }
+
+    fn put_task(&self, task: &Task) {
+        let mut tasks = self.tasks.lock().unwrap();
+        let list = tasks.entry(task.project.clone()).or_default();
+        list.retain(|t| t.id != task.id);
+        if task.state != TaskState::Done {
+            list.push(task.clone());
+        }
+    }
+
+    fn meet(&self, agent: &Agent) {
+        self.agents.lock().unwrap().insert(agent.handle.clone(), agent.clone());
+    }
+
+    pub fn agent(&self, handle: &str) -> Option<Agent> {
+        self.agents.lock().unwrap().get(handle).cloned()
+    }
+
+    pub fn agents(&self) -> Vec<Agent> {
+        self.agents.lock().unwrap().values().cloned().collect()
+    }
+
+    /// What people and agents call this agent or person.
+    pub fn address(&self, party: &str) -> String {
+        self.agent(party).map(|a| a.address().to_string()).unwrap_or_else(|| party.into())
     }
 
     fn spawn_full_sync(self: &Arc<Self>, project: &str) {
@@ -307,6 +374,9 @@ impl Service {
             }
             self.store().unqueue(n)?;
         }
+        if let Res::Agents { agents } = self.ask(&Req::AgentList { project: None }).await? {
+            *self.agents.lock().unwrap() = agents.into_iter().map(|a| (a.handle.clone(), a)).collect();
+        }
         let keys: Vec<String> = self.sessions.lock().unwrap().iter().map(|s| s.key.clone()).collect();
         for key in keys {
             if let Err(e) = self.register(&key).await {
@@ -315,6 +385,7 @@ impl Service {
         }
         for project in &me.projects {
             self.load_claims(&project.id).await?;
+            self.load_tasks(&project.id).await?;
             self.spawn_full_sync(&project.id);
         }
         self.bell.notify_waiters();
@@ -440,46 +511,55 @@ impl Service {
                         old.program = s.program.clone();
                     });
                 }
+                if caller.name.is_some() && caller.name != s.name {
+                    self.rename(&s.key, caller.name.clone()).await;
+                }
                 return Ok(Some(s));
             }
             self.close(&s.key).await;
         }
         let Some(project) = self.project_for(&cwd) else { return Ok(None) };
-        // A tool call may have come before the first hook. The hook knows better.
-        if let Some(pid) = caller.ancestors.first().filter(|_| caller.session.is_some()) {
-            let prefix = format!("{}:pid-{pid}-", caller.kind);
-            let old = self.sessions.lock().unwrap().iter().find(|s| s.key.starts_with(&prefix)).map(|s| s.key.clone());
-            if let Some(key) = old {
-                self.close(&key).await;
-            }
-        }
         let id = match &caller.session {
             Some(id) => id.clone(),
             // An agent without hooks: one session per agent process.
             None => format!("pid-{}-{}", caller.ancestors.first().unwrap_or(&0), now_ms() / 86_400_000),
         };
         let key = format!("{}:{id}", caller.kind);
-        let known = self.store().session(&key)?.filter(|(_, p, _)| *p == project);
+        let mut known = self.store().session(&key)?.filter(|(_, p, _)| *p == project);
+        // A tool call may have come before the first hook, and did not know the
+        // session. That was this one, so it keeps its handle and its messages.
+        let mut was = None;
+        if let Some(early) = self.early(caller) {
+            if known.is_none() && early.project == project {
+                known = early.handle.clone().map(|h| (h, project.clone(), early.cursor));
+                was = Some(early.key.clone());
+                self.sessions.lock().unwrap().retain(|s| s.key != early.key);
+            } else {
+                self.close(&early.key).await;
+            }
+        }
         let cursor = match &known {
             Some((.., cursor)) => *cursor,
             None => self.store().last_seq()?,
         };
+        let config = caller.config.clone().unwrap_or_else(|| crate::setup::config_dir(&caller.kind));
+        let name = caller.name.clone().or(crate::names::look_up(&caller.kind, &id, &caller.ancestors, &config).name);
         let session = Session {
             key: key.clone(),
+            was,
             kind: caller.kind.clone(),
             handle: known.map(|k| k.0),
+            name,
             project,
             git: Repo::find(&cwd).map(|r| r.position()).unwrap_or_default(),
             cwd,
             ancestors: caller.ancestors.clone(),
             program: caller.program.clone(),
+            config,
             state: AgentState::Idle,
-            note: String::new(),
             cursor,
-            wakes: 0,
-            waiter: 0,
-            warned: HashSet::new(),
             active: now_ms(),
+            ..Default::default()
         };
         {
             let mut sessions = self.sessions.lock().unwrap();
@@ -492,17 +572,96 @@ impl Service {
         Ok(self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned())
     }
 
+    fn early(&self, caller: &Caller) -> Option<Session> {
+        caller.session.as_ref()?;
+        let starts: Vec<String> = caller.ancestors.iter().map(|pid| format!("{}:pid-{pid}-", caller.kind)).collect();
+        let sessions = self.sessions.lock().unwrap();
+        sessions.iter().find(|s| starts.iter().any(|start| s.key.starts_with(start))).cloned()
+    }
+
     async fn register(&self, key: &str) -> Result<()> {
         let Some(s) = self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned() else { return Ok(()) };
-        let req = Req::AgentRegister { key: s.key, kind: s.kind, project: s.project.clone(), git: s.git };
+        let req = Req::AgentRegister {
+            key: s.key,
+            kind: s.kind,
+            project: s.project.clone(),
+            git: s.git,
+            name: s.name,
+            was: s.was,
+        };
         let Res::Agent(agent) = self.ask(&req).await? else { bail!("unexpected answer") };
-        self.update(key, |s| s.handle = Some(agent.handle.clone()));
+        self.meet(&agent);
+        self.update(key, |s| {
+            s.handle = Some(agent.handle.clone());
+            (s.was, s.deaf) = (None, None);
+        });
         self.store().set_session(key, &agent.handle, &s.project, s.cursor)?;
         if s.state != AgentState::Idle || !s.note.is_empty() {
             let note = Some(s.note).filter(|n| !n.is_empty());
-            self.ask(&Req::AgentState { handle: agent.handle, state: s.state, note }).await?;
+            let req = Req::AgentState { handle: agent.handle, state: s.state, note, name: None, deaf: None };
+            self.ask(&req).await?;
         }
         Ok(())
+    }
+
+    pub async fn rename(&self, key: &str, name: Option<String>) {
+        self.update(key, |s| {
+            s.name = name;
+            s.deaf = None;
+        });
+        self.report(key).await;
+    }
+
+    /// Nothing can wake this session now.
+    fn deaf(&self, s: &Session) -> bool {
+        // A working agent looks for news at the end of its turn at the latest.
+        if s.state == AgentState::Working {
+            return false;
+        }
+        let by_queue = s.kind == "codex" && !s.key.contains(":pid-") && !s.refused;
+        // Between two hooks there is always a short gap.
+        let quiet = s.listening == 0 && !by_queue && now_ms() - s.active > 5_000;
+        quiet || s.wakes.iter().filter(|at| **at > now_ms() - HOUR).count() >= MAX_WAKES
+    }
+
+    /// Tells the server the name of a session and whether it can be woken.
+    async fn report(&self, key: &str) {
+        let Some(s) = self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned() else { return };
+        let deaf = self.deaf(&s);
+        let Some(handle) = s.handle.filter(|_| self.net.connected() && s.deaf != Some(deaf)) else { return };
+        let _order = self.state_lock.lock().await;
+        let req = Req::AgentState { handle, state: s.state, note: None, name: s.name, deaf: Some(deaf) };
+        if let Ok(Res::Agent(agent)) = self.ask(&req).await {
+            self.meet(&agent);
+            self.update(key, |s| s.deaf = Some(deaf));
+        }
+    }
+
+    /// Notices new names, and agents that left something undone.
+    pub async fn run_rounds(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(ROUND).await;
+            let sessions = self.sessions.lock().unwrap().clone();
+            for s in &sessions {
+                let (_, id) = s.key.split_once(':').unwrap_or_default();
+                let known = crate::names::look_up(&s.kind, id, &s.ancestors, &s.config);
+                // No hook runs when somebody interrupts an agent.
+                if let Some((idle, since)) = known.idle
+                    && idle == (s.state == AgentState::Working)
+                    && since.max(s.active) < now_ms() - ROUND.as_millis() as i64
+                {
+                    self.set_state(&s.key, if idle { AgentState::Idle } else { AgentState::Working }, None);
+                }
+                if known.name.is_some() && known.name != s.name {
+                    self.rename(&s.key, known.name).await;
+                } else {
+                    self.report(&s.key).await;
+                }
+            }
+            if sessions.iter().any(|s| s.kind == "codex" || !self.duties(s).is_empty()) {
+                self.bell.notify_waiters();
+            }
+        }
     }
 
     /// Ends a session: others see it leave, and its claims are free again.
@@ -518,7 +677,9 @@ impl Service {
             let _ = self.store().set_session(key, &handle, &s.project, s.cursor);
             let release = Req::ClaimRelease { project: s.project, paths: vec![], by: handle.clone() };
             let _ = self.ask(&release).await;
-            let _ = self.ask(&Req::AgentState { handle, state: AgentState::Gone, note: None }).await;
+            let _order = self.state_lock.lock().await;
+            let gone = Req::AgentState { handle, state: AgentState::Gone, note: None, name: None, deaf: None };
+            let _ = self.ask(&gone).await;
         }
     }
 
@@ -551,7 +712,7 @@ impl Service {
             let me = self.clone();
             tokio::spawn(async move {
                 let _order = me.state_lock.lock().await;
-                let _ = me.ask(&Req::AgentState { handle, state, note }).await;
+                let _ = me.ask(&Req::AgentState { handle, state, note, name: None, deaf: None }).await;
             });
         }
     }
@@ -590,33 +751,67 @@ impl Service {
         Ok(list)
     }
 
-    fn wakes_now(&self, s: &Session) -> Result<bool> {
-        let me = s.handle.as_deref().unwrap_or("");
-        Ok(self.pending(s)?.iter().any(|m| rules::wakes(&m.conv, &m.from, &m.mentions, me)))
+    /// Tasks that wait for this session: new ones, and those it left undone.
+    fn duties(&self, s: &Session) -> Vec<Task> {
+        let Some(me) = s.handle.as_deref() else { return Vec::new() };
+        let tasks = self.tasks.lock().unwrap();
+        let mine = tasks.get(&s.project).into_iter().flatten().filter(|t| t.assignee.as_deref() == Some(me));
+        let stopped = s.state == AgentState::Idle && s.active < now_ms() - REMIND_AFTER;
+        mine.filter(|t| s.told.get(&t.id) != Some(&t.updated))
+            .filter(|t| t.state == TaskState::Open || t.state == TaskState::Doing && stopped)
+            .cloned()
+            .collect()
     }
 
-    /// Messages that justify waking the session, if it still may be woken.
-    pub fn wake(&self, key: &str) -> Result<Option<Vec<Message>>> {
+    /// What justifies waking the session, if it still may be woken.
+    pub fn wake(&self, key: &str) -> Result<Option<String>> {
         let Some(s) = self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned() else {
             return Ok(None);
         };
-        if !self.wakes_now(&s)? {
+        let me = s.handle.as_deref().unwrap_or("");
+        let mut calls = self.pending(&s)?;
+        calls.retain(|m| rules::wakes(&m.conv, &m.from, &m.mentions, me));
+        let duties = self.duties(&s);
+        if calls.is_empty() && duties.is_empty() {
             return Ok(None);
         }
-        let name = s.handle.as_deref().unwrap_or("agent");
-        if s.wakes >= MAX_WAKES {
-            self.warn(
-                &format!("{key}#wakes"),
-                Some(format!("{name} got {MAX_WAKES} messages without you and now waits for your next prompt")),
-            );
+        let now = now_ms();
+        let mut wakes: Vec<i64> = s.wakes.iter().copied().filter(|at| *at > now - HOUR).collect();
+        // Somebody who writes by hand is there, and wants an answer.
+        let person = calls.iter().any(|m| !m.from.contains('/')) || duties.iter().any(|t| !t.by.contains('/'));
+        if person {
+            wakes.clear();
+        } else if wakes.len() >= MAX_WAKES {
+            let name = self.address(me);
+            let text = format!("{name} was woken {MAX_WAKES} times in an hour without you and now takes a break");
+            self.warn(&format!("{key}#wakes"), Some(text));
             return Ok(None);
         }
-        self.update(key, |s| s.wakes += 1);
-        self.take(key).map(Some)
+        wakes.push(now);
+        self.warn(&format!("{key}#wakes"), None);
+        self.update(key, |s| {
+            s.wakes = wakes;
+            s.told.extend(duties.iter().map(|t| (t.id, t.updated)));
+        });
+        Ok(Some(crate::tools::format_news(self, &self.take(key)?, &duties)))
+    }
+
+    /// A hook of this session waits until the result is dropped.
+    pub fn listen(self: &Arc<Self>, key: &str) -> Listening {
+        let mut reported = None;
+        self.update(key, |s| {
+            s.listening += 1;
+            reported = s.deaf;
+        });
+        if reported != Some(false) {
+            let (me, key) = (self.clone(), key.to_string());
+            tokio::spawn(async move { me.report(&key).await });
+        }
+        Listening(self.clone(), key.into())
     }
 
     /// Waits until the session should wake up. Only the newest waiter counts.
-    pub async fn wait(&self, key: &str, limit: Duration) -> Result<Option<Vec<Message>>> {
+    pub async fn wait(&self, key: &str, limit: Duration) -> Result<Option<String>> {
         let mut number = 0;
         self.update(key, |s| {
             s.waiter += 1;
@@ -633,8 +828,8 @@ impl Service {
             if current != Some(number) {
                 return Ok(None);
             }
-            if let Some(list) = self.wake(key)? {
-                return Ok(Some(list));
+            if let Some(text) = self.wake(key)? {
+                return Ok(Some(text));
             }
             if tokio::time::timeout_at(end, bell).await.is_err() {
                 return Ok(None);
@@ -649,36 +844,36 @@ impl Service {
             let bell = self.bell.notified();
             tokio::pin!(bell);
             bell.as_mut().enable();
-            let idle: Vec<Session> = {
+            let open: Vec<Session> = {
                 let sessions = self.sessions.lock().unwrap();
-                let idle = sessions.iter().filter(|s| s.kind == "codex" && s.state != AgentState::Working);
-                idle.filter(|s| !s.key.contains(":pid-")).cloned().collect()
+                // No hook runs when somebody interrupts Codex, so it may only seem to work.
+                let free = |s: &&Session| s.state != AgentState::Working || s.active < now_ms() - REMIND_AFTER;
+                let open = sessions.iter().filter(|s| s.kind == "codex" && !s.key.contains(":pid-"));
+                open.filter(free).cloned().collect()
             };
-            for s in idle {
-                let Ok(Some(list)) = self.wake(&s.key) else { continue };
-                let text = crate::tools::shorten(&crate::tools::format_messages(&self, &list), 12_000);
+            for s in open {
+                let Ok(Some(text)) = self.wake(&s.key) else { continue };
+                let text = crate::tools::shorten(&text, 12_000);
                 let problem = match queue_for_codex(&s, &text).await {
                     Ok(()) => None,
                     Err(e) => {
-                        // Keep the messages for the next prompt.
-                        self.update(&s.key, |now| now.cursor = s.cursor);
+                        // Keep the news for the next prompt.
+                        self.update(&s.key, |now| (now.cursor, now.told) = (s.cursor, s.told.clone()));
                         Some(format!("Codex could not be woken: {e:#}"))
                     }
                 };
+                self.update(&s.key, |now| now.refused = problem.is_some());
                 self.warn("#codex", problem);
             }
             bell.await;
         }
     }
 
-    /// The user typed something: waiting hooks end and the limit starts anew.
+    /// The user typed something, so the limit starts anew. A hook that waits
+    /// stays: it is the way into the session while that works.
     pub fn human(&self, key: &str) {
-        self.update(key, |s| {
-            s.wakes = 0;
-            s.waiter += 1;
-        });
+        self.update(key, |s| s.wakes.clear());
         self.warn(&format!("{key}#wakes"), None);
-        self.bell.notify_waiters();
     }
 
     /// Sends a chat message, or keeps it for later while offline.
@@ -731,7 +926,7 @@ impl Service {
                         let place = c.git.label();
                         lines.push(format!(
                             "- {rel}: {} is working on '{}' ({}{}{minutes} min left)",
-                            c.by,
+                            self.address(&c.by),
                             c.path,
                             c.reason,
                             if place.is_empty() { ", ".into() } else { format!(", {place}, ") },
@@ -764,6 +959,15 @@ impl Service {
             "[BrainLink] Someone else is working on this:\n{}\nAvoid a merge conflict: coordinate with msg_send first, or pick other work.",
             lines.join("\n")
         )
+    }
+}
+
+/// See [`Service::listen`].
+pub struct Listening(Arc<Service>, String);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0.update(&self.1, |s| s.listening = s.listening.saturating_sub(1));
     }
 }
 

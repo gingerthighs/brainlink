@@ -128,13 +128,32 @@ export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const KINDS = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
 
-/// Splits `anna/claude-2` into what a person wants to read.
+/// Agents by handle and by address. Sessions that ended are in here too,
+/// because their messages, notes and tasks are still around.
+const met = new Map();
+export function introduce(agents) {
+  for (const a of agents) {
+    met.set(a.handle, a);
+    // Two sessions may have had the same name, one after the other.
+    if (a.address && (a.state !== "gone" || !met.has(a.address))) met.set(a.address, a);
+  }
+}
+
+/// What a person wants to read about `anna/claude-2` or `anna/login-rework`:
+/// agents are called like their session.
 export function who(handle) {
-  const [user, agent] = (handle || "?").split("/");
-  if (!agent) return { user, person: capital(user), name: capital(user), handle };
-  const [, kind, n] = agent.match(/^(.*?)(?:-(\d+))?$/);
-  const name = (KINDS[kind] ?? capital(kind)) + (Number(n) > 1 ? ` ${n}` : "");
-  return { user, person: capital(user), kind, name, handle };
+  const [user, agent] = (handle || "?").split("/"), person = capital(user);
+  if (handle === "brainlink") return { user, person, name: "BrainLink", handle, address: handle };
+  if (!agent) return { user, person, name: person, handle, address: handle };
+  const a = met.get(handle), kind = a?.kind ?? agent.replace(/-\d+$/, ""), program = KINDS[kind] ?? capital(kind);
+  return { user, person, kind, program, name: a?.name || (a && a.state !== "gone" ? `${program}, neue Sitzung` : program), handle, address: a?.address || handle };
+}
+
+/// What an agent is up to, in one word and in a sentence.
+export function mood(a) {
+  if (a.state === "gone") return ["nicht da", "Diese Sitzung ist geschlossen."];
+  if (a.state === "working") return ["arbeitet", "Liest Nachrichten zwischendurch."];
+  return a.deaf ? ["schläft", "Lässt sich gerade nicht wecken. Liest Nachrichten erst bei der nächsten Eingabe in der Sitzung."] : ["bereit", "Eine Nachricht weckt ihn."];
 }
 
 export const plural = (n, one, many) => `${n.toLocaleString("de")} ${n === 1 ? one : many}`;
@@ -210,7 +229,7 @@ export function inline(text, links = {}) {
     } else if (m[6]) {
       out.push(/^https?:\/\//.test(m[7]) ? outside(m[7], m[6]) : note(decode(m[7].split("#")[0]), m[6]));
     } else if (m[8]) out.push(outside(m[8], m[8].replace(/^https?:\/\//, "")));
-    else if (m[9]) out.push(h("span", { class: "mention", style: tone(m[9].split("/")[0]) }, `@${m[9]}`));
+    else if (m[9]) out.push(h("span", { class: "mention", style: tone(m[9].split("/")[0]), title: m[9] }, `@${met.has(m[9]) ? who(m[9]).name : m[9]}`));
     else if (m[10]) out.push(note(m[10], m[10]));
     else if (m[11]) {
       const href = links.task?.(Number(m[11]));

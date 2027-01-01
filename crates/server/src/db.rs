@@ -10,8 +10,17 @@ use serde::{Serialize, de::DeserializeOwned};
 
 /// Old versions kept per note.
 const KEEP_VERSIONS: i64 = 50;
-/// A handle such as `anna/claude-1` may go to a new session after a day of silence.
-const REUSE_HANDLE_MS: i64 = 24 * 3600 * 1000;
+const MINUTE: i64 = 60_000;
+/// Sessions that ended are still listed for this long, because their messages,
+/// notes and tasks carry their name.
+const REMEMBER_AGENTS: i64 = 90 * 24 * 60 * MINUTE;
+/// Somebody may take a new task by hand before the server gives it away.
+const FREE_FOR: i64 = 2 * MINUTE;
+/// An agent that got a task has this long to start.
+const START_WITHIN: i64 = 10 * MINUTE;
+/// A session that ended may come back, for example after a restart of the PC.
+const COMES_BACK: i64 = 15 * MINUTE;
+const TRIES: i64 = 3;
 
 #[derive(Debug)]
 pub struct Fail(pub ErrorCode, pub String);
@@ -101,6 +110,20 @@ impl Db {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-4000;",
         )?;
         conn.execute_batch(include_str!("schema.sql"))?;
+        // Columns that came later, for a database from an older version.
+        for (table, column, kind) in [
+            ("projects", "deal", "INTEGER NOT NULL DEFAULT 1"),
+            ("agents", "name", "TEXT NOT NULL DEFAULT ''"),
+            ("agents", "address", "TEXT NOT NULL DEFAULT ''"),
+            ("agents", "deaf", "INTEGER NOT NULL DEFAULT 0"),
+            ("tasks", "dealt", "INTEGER NOT NULL DEFAULT 0"),
+            ("tasks", "tries", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            let known = "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)";
+            if !conn.query_row(known, [table, column], |r| r.get::<_, bool>(0))? {
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+            }
+        }
         search::fill_vectors(&conn)?;
         Ok(Self { conn })
     }
@@ -252,11 +275,11 @@ impl Db {
     }
 
     pub fn projects(&self, s: &Session) -> Outcome<Vec<Project>> {
-        let mut stmt = self.conn.prepare_cached("SELECT id, name FROM projects ORDER BY id")?;
-        let all: Vec<(String, String)> =
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let mut stmt = self.conn.prepare_cached("SELECT id, name, deal FROM projects ORDER BY id")?;
+        let all: Vec<(String, String, bool)> =
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
         let mut out = Vec::new();
-        for (id, name) in all {
+        for (id, name, deal) in all {
             let Some(access) = self.access(s, &id)? else { continue };
             let keys = self
                 .conn
@@ -268,7 +291,7 @@ impl Db {
                 .prepare_cached("SELECT user, access FROM members WHERE project = ?1 ORDER BY user")?
                 .query_map([&id], |r| Ok((r.get(0)?, from_word(r.get(1)?)?)))?
                 .collect::<Result<_, _>>()?;
-            out.push(Project { id, name, access, keys, members });
+            out.push(Project { id, name, access, keys, members, deal: Some(deal) });
         }
         Ok(out)
     }
@@ -303,8 +326,15 @@ impl Db {
             "DELETE FROM messages WHERE conv = '#' || ?1 OR substr(conv, 1, length(?2)) = ?2",
             [project, &topics],
         )?;
+        tx.execute("DELETE FROM former_names WHERE handle NOT IN (SELECT handle FROM agents)", [])?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [project])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_deal(&self, s: &Session, project: &str, on: bool) -> Outcome<()> {
+        self.need(s, project, Access::Write)?;
+        self.conn.execute("UPDATE projects SET deal = ?2 WHERE id = ?1", params![project, on])?;
         Ok(())
     }
 
@@ -646,8 +676,8 @@ impl Db {
 
     // --- agents ------------------------------------------------------------
 
-    const AGENT: &str = "SELECT a.handle, a.kind, a.project, d.name, a.state, a.note, a.git, a.seen
-                         FROM agents a JOIN devices d ON d.id = a.device";
+    const AGENT: &str = "SELECT a.handle, a.kind, a.project, d.name, a.state, a.note, a.git, a.seen,
+                           a.name, a.address, a.deaf FROM agents a JOIN devices d ON d.id = a.device";
 
     fn agent_row(r: &Row) -> rusqlite::Result<Agent> {
         Ok(Agent {
@@ -659,6 +689,9 @@ impl Db {
             note: r.get(5)?,
             git: from_json(r.get(6)?)?,
             seen: r.get(7)?,
+            name: r.get(8)?,
+            address: r.get(9)?,
+            deaf: r.get(10)?,
         })
     }
 
@@ -670,14 +703,32 @@ impl Db {
             .ok_or_else(|| Fail(ErrorCode::NotFound, format!("no agent '{handle}'")))
     }
 
-    /// Gives a session its handle. The same session always gets the same one.
-    pub fn register(&mut self, s: &Session, key: &str, kind: &str, project: &str, git: &GitRef) -> Outcome<Agent> {
+    /// Gives a session its handle. The same session always gets the same one,
+    /// and no other session ever gets it: old messages must not change hands.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register(
+        &mut self,
+        s: &Session,
+        key: &str,
+        kind: &str,
+        project: &str,
+        git: &GitRef,
+        name: Option<&str>,
+        was: Option<&str>,
+    ) -> Outcome<Agent> {
         self.need(s, project, Access::Read)?;
         rules::check_id(kind)?;
         if kind.len() > 20 {
             return fail(ErrorCode::Invalid, "agent kind is too long");
         }
         limited(key, 200, "session key")?;
+        if let Some(was) = was {
+            self.conn.execute(
+                "UPDATE agents SET key = ?2 WHERE device = ?1 AND key = ?3
+                   AND NOT EXISTS(SELECT 1 FROM agents WHERE device = ?1 AND key = ?2)",
+                [&s.device, key, was],
+            )?;
+        }
         let known: Option<String> = self
             .conn
             .query_row("SELECT handle FROM agents WHERE device = ?1 AND key = ?2", [&s.device, key], |r| r.get(0))
@@ -685,15 +736,14 @@ impl Db {
         let handle = match known {
             Some(h) => h,
             None => {
-                let busy: Vec<String> = self
-                    .conn
-                    .prepare_cached("SELECT handle FROM agents WHERE state != 'gone' OR seen > ?1")?
-                    .query_map([now_ms() - REUSE_HANDLE_MS], |r| r.get(0))?
-                    .collect::<Result<_, _>>()?;
-                (1..)
-                    .map(|n| format!("{}/{kind}-{n}", s.user))
-                    .find(|h| !busy.contains(h))
-                    .expect("numbers do not run out")
+                let start = format!("{}/{kind}-", s.user);
+                let last: i64 = self.conn.query_row(
+                    "SELECT coalesce(max(CAST(substr(handle, length(?1) + 1) AS INTEGER)), 0) FROM agents
+                     WHERE substr(handle, 1, length(?1)) = ?1",
+                    [&start],
+                    |r| r.get(0),
+                )?;
+                format!("{start}{}", last + 1)
             }
         };
         self.conn.execute(
@@ -703,21 +753,112 @@ impl Db {
                project = excluded.project, state = excluded.state, git = excluded.git, seen = excluded.seen",
             params![handle, s.device, key, kind, project, json(git), now_ms()],
         )?;
+        self.name_agent(&handle, name)?;
         self.agent(&handle)
     }
 
-    pub fn agent_state(&self, s: &Session, handle: &str, state: AgentState, note: Option<&str>) -> Outcome<Agent> {
+    pub fn agent_state(
+        &self,
+        s: &Session,
+        handle: &str,
+        state: AgentState,
+        note: Option<&str>,
+        name: Option<&str>,
+        deaf: Option<bool>,
+    ) -> Outcome<Agent> {
         if let Some(note) = note {
             limited(note, 300, "status")?;
         }
         let n = self.conn.execute(
-            "UPDATE agents SET state = ?3, note = coalesce(?4, note), seen = ?5 WHERE handle = ?1 AND device = ?2",
-            params![handle, s.device, word(state), note, now_ms()],
+            "UPDATE agents SET state = ?3, note = coalesce(?4, note), deaf = coalesce(?5, deaf), seen = ?6
+             WHERE handle = ?1 AND device = ?2",
+            params![handle, s.device, word(state), note, deaf, now_ms()],
         )?;
         if n == 0 {
             return fail(ErrorCode::NotFound, format!("no agent '{handle}' on this device"));
         }
+        if name.is_some() {
+            self.name_agent(handle, name)?;
+        }
         self.agent(handle)
+    }
+
+    /// Sets the name, or checks the old one again: the address of a session
+    /// that comes back may belong to another one by now.
+    fn name_agent(&self, handle: &str, name: Option<&str>) -> Outcome<()> {
+        let old = self.agent(handle)?;
+        let name = match name {
+            Some(name) => rules::title(name),
+            None => old.name.clone(),
+        };
+        let taken = |address: &str| {
+            self.conn
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM agents WHERE handle != ?1
+                       AND (handle = ?2 OR (address = ?2 AND state != 'gone')))",
+                )?
+                .query_row([handle, address], |r| r.get::<_, bool>(0))
+        };
+        let user = rules::user_of(handle);
+        let mut address = String::new();
+        if let Some(slug) = rules::slug(&name) {
+            let short = slug[..slug.len().min(36)].trim_end_matches('-');
+            for n in 1..100 {
+                address = if n == 1 { format!("{user}/{slug}") } else { format!("{user}/{short}-{n}") };
+                if !taken(&address)? {
+                    break;
+                }
+            }
+        }
+        if (&name, &address) != (&old.name, &old.address) {
+            if !old.address.is_empty() {
+                self.conn.execute("INSERT OR REPLACE INTO former_names VALUES (?1, ?2)", [&old.address, handle])?;
+            }
+            self.conn
+                .execute("UPDATE agents SET name = ?2, address = ?3 WHERE handle = ?1", [handle, &name, &address])?;
+        }
+        Ok(())
+    }
+
+    /// Finds the agent somebody means: by its handle, by its name, or loosely
+    /// as in `anna/claude` or `anna/login`. Anything else stays as it is.
+    fn resolve(&self, s: &Session, party: &str) -> Outcome<String> {
+        let party = party.trim_start_matches('@');
+        rules::check_party(party)?;
+        let Some((user, agent)) = party.split_once('/') else { return Ok(party.into()) };
+        let exact = self
+            .conn
+            .prepare_cached(
+                "SELECT handle FROM agents
+                 WHERE handle = ?1 OR address = ?1 OR handle = (SELECT handle FROM former_names WHERE address = ?1)
+                 ORDER BY handle = ?1 DESC, address = ?1 DESC, state != 'gone' DESC, seen DESC LIMIT 1",
+            )?
+            .query_row([party], |r| r.get(0))
+            .optional()?;
+        if let Some(handle) = exact {
+            return Ok(handle);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT handle, project FROM agents WHERE state != 'gone' AND substr(handle, 1, length(?1)) = ?1
+               AND (kind = ?2 OR substr(address, 1, length(?3)) = ?3) ORDER BY deaf, seen DESC",
+        )?;
+        for row in stmt.query_map([&format!("{user}/"), agent, party], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (handle, project): (String, String) = row?;
+            if self.access(s, &project)?.is_some() {
+                return Ok(handle);
+            }
+        }
+        Ok(party.into())
+    }
+
+    /// What people and agents call `party`.
+    fn address(&self, party: &str) -> Outcome<String> {
+        let found: Option<String> = self
+            .conn
+            .prepare_cached("SELECT address FROM agents WHERE handle = ?1 AND address != ''")?
+            .query_row([party], |r| r.get(0))
+            .optional()?;
+        Ok(found.unwrap_or_else(|| party.into()))
     }
 
     /// Marks the agents of a device as gone and returns those that changed.
@@ -734,19 +875,20 @@ impl Db {
 
     /// After a restart nobody is connected yet.
     pub fn everybody_left(&self) -> rusqlite::Result<()> {
-        self.conn.execute("UPDATE agents SET state = 'gone' WHERE state != 'gone'", [])?;
+        self.conn.execute("UPDATE agents SET state = 'gone', seen = ?1 WHERE state != 'gone'", [now_ms()])?;
         Ok(())
     }
 
     pub fn agents(&self, s: &Session, project: Option<&str>) -> Outcome<Vec<Agent>> {
         let sql = format!(
-            "{} WHERE (a.state != 'gone' OR a.seen > ?1) AND (?2 IS NULL OR a.project = ?2) ORDER BY a.handle",
+            "{} WHERE (a.state != 'gone' OR a.seen > ?1) AND (?2 IS NULL OR a.project = ?2)
+             ORDER BY a.state = 'gone', a.seen DESC LIMIT 1000",
             Self::AGENT
         );
         let rows: Vec<Agent> = self
             .conn
             .prepare_cached(&sql)?
-            .query_map(params![now_ms() - 24 * 3_600_000, project], Self::agent_row)?
+            .query_map(params![now_ms() - REMEMBER_AGENTS, project], Self::agent_row)?
             .collect::<Result<_, _>>()?;
         let mut out = Vec::new();
         for a in rows {
@@ -796,7 +938,8 @@ impl Db {
         if body.trim().is_empty() {
             return fail(ErrorCode::Invalid, "message is empty");
         }
-        let conv = rules::conv_for(from, to)?;
+        let to = if to.starts_with('#') { to.to_string() } else { self.resolve(s, to)? };
+        let conv = rules::conv_for(from, &to)?;
         match rules::parse_conv(&conv)? {
             rules::Conv::Group { project } => self.need(s, project, Access::Read)?,
             rules::Conv::Private(a, b) => {
@@ -812,10 +955,17 @@ impl Db {
                 }
             }
         }
+        let mut mentions = Vec::new();
+        for name in rules::mentions(body) {
+            let found = self.resolve(s, &name)?;
+            if !mentions.contains(&found) {
+                mentions.push(found);
+            }
+        }
         let n = self.conn.execute(
             "INSERT INTO messages(id, conv, sender, body, at, mentions, git) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO NOTHING",
-            params![id, conv, from, body, now_ms(), json(&rules::mentions(body)), json(git)],
+            params![id, conv, from, body, now_ms(), json(&mentions), json(git)],
         )?;
         let message = self.conn.query_row(
             "SELECT seq, id, conv, sender, body, at, mentions, git FROM messages WHERE id = ?1",
@@ -853,6 +1003,10 @@ impl Db {
     }
 
     pub fn messages(&self, s: &Session, conv: &str, before: Option<i64>, limit: u32) -> Outcome<Vec<Message>> {
+        let conv = &match conv.split_once('|') {
+            Some((a, b)) => rules::conv_for(&self.resolve(s, a)?, &self.resolve(s, b)?)?,
+            None => conv.to_string(),
+        };
         if !self.may_read_conv(s, conv)? {
             return fail(ErrorCode::NotFound, "no such chat");
         }
@@ -937,10 +1091,11 @@ impl Db {
         if title.trim().is_empty() {
             return fail(ErrorCode::Invalid, "title is empty");
         }
-        if let Some(a) = assignee {
-            rules::check_party(a)?;
-        }
-        let state = if assignee == Some(by) { TaskState::Doing } else { TaskState::Open };
+        let assignee = match assignee.filter(|a| !a.is_empty()) {
+            Some(a) => Some(self.resolve(s, a)?),
+            None => None,
+        };
+        let state = if assignee.as_deref() == Some(by) { TaskState::Doing } else { TaskState::Open };
         self.conn.execute(
             "INSERT INTO tasks(project, title, body, state, assignee, by, updated, git)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -959,6 +1114,11 @@ impl Db {
         by: &str,
     ) -> Outcome<Task> {
         self.own(s, by)?;
+        let assignee = match assignee {
+            Some(a) if !a.is_empty() => Some(self.resolve(s, a)?),
+            other => other.map(str::to_string),
+        };
+        let assignee = assignee.as_deref();
         let mut task = self.task(id)?;
         // A hidden task looks like a missing one.
         if self.access(s, &task.project)?.is_none() {
@@ -971,6 +1131,7 @@ impl Db {
                 && task.state == TaskState::Doing
                 && let Some(other) = task.assignee.as_deref().filter(|a| *a != by && *a != assignee.unwrap_or(by))
             {
+                let other = self.address(other)?;
                 return fail(ErrorCode::Conflict, format!("task {id} is already being done by {other}"));
             }
             task.state = state;
@@ -979,25 +1140,127 @@ impl Db {
             }
         }
         if let Some(a) = assignee {
-            if a.is_empty() {
-                task.assignee = None;
-            } else {
-                rules::check_party(a)?;
-                task.assignee = Some(a.to_string());
-            }
+            task.assignee = Some(a.to_string()).filter(|a| !a.is_empty());
         }
         if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
             if !task.body.is_empty() {
                 task.body.push('\n');
             }
-            task.body.push_str(&format!("[{by}] {}", note.trim()));
+            task.body.push_str(&format!("[{}] {}", self.address(by)?, note.trim()));
             limited(&task.body, 32 * 1024, "description")?;
         }
+        self.save_task(&task, 0, 0)
+    }
+
+    fn save_task(&self, task: &Task, dealt: i64, tries: i64) -> Outcome<Task> {
         self.conn.execute(
-            "UPDATE tasks SET state = ?2, assignee = ?3, body = ?4, updated = ?5 WHERE id = ?1",
-            params![id, word(task.state), task.assignee, task.body, now_ms()],
+            "UPDATE tasks SET state = ?2, assignee = ?3, body = ?4, updated = ?5, dealt = ?6, tries = ?7 WHERE id = ?1",
+            params![task.id, word(task.state), task.assignee, task.body, now_ms(), dealt, tries],
         )?;
-        self.task(id)
+        self.task(task.id)
+    }
+
+    /// Keeps the board moving, so that no task is forgotten. Returns what changed.
+    ///
+    /// A free task goes to an idle agent of the person who wrote it, never to
+    /// the agents of somebody else: they cost money and work on that person's PC.
+    pub fn deal(&self, now: i64) -> Outcome<Vec<Task>> {
+        struct Hand {
+            agent: Agent,
+            /// Has another task that it did not finish.
+            busy: bool,
+        }
+        let mut changed = Vec::new();
+        let rows: Vec<(i64, i64, i64, bool)> = self
+            .conn
+            .prepare_cached(
+                "SELECT t.id, t.dealt, t.tries, p.deal FROM tasks t JOIN projects p ON p.id = t.project
+                 WHERE t.state IN ('open', 'doing') AND t.updated < ?1 ORDER BY t.updated",
+            )?
+            .query_map([now - FREE_FOR], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        if rows.is_empty() {
+            return Ok(changed);
+        }
+        let mut hands: Vec<Hand> = self
+            .conn
+            .prepare_cached(&format!("{} WHERE a.state != 'gone' ORDER BY a.seen DESC", Self::AGENT))?
+            .query_map([], Self::agent_row)?
+            .map(|a| a.map(|agent| Hand { agent, busy: false }))
+            .collect::<Result<_, _>>()?;
+        for hand in &mut hands {
+            hand.busy = self
+                .conn
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE assignee = ?1 AND state IN ('open', 'doing'))",
+                )?
+                .query_row([&hand.agent.handle], |r| r.get(0))?;
+        }
+        for (id, dealt, tries, deal) in rows {
+            let mut task = self.task(id)?;
+            let agent = task.assignee.as_deref().filter(|a| a.contains('/'));
+            let owner = agent.map(|handle| self.agent(handle).ok());
+            let mut say = |text: String| {
+                let gap = if task.body.is_empty() { "" } else { "\n" };
+                task.body.push_str(&format!("{gap}[brainlink] {text}"));
+            };
+            match (task.state, owner) {
+                // Whoever had it is gone, and does not seem to come back.
+                (_, Some(owner)) if owner.as_ref().is_none_or(|a| a.state == AgentState::Gone) => {
+                    if owner.as_ref().is_some_and(|a| a.seen > now - COMES_BACK) {
+                        continue;
+                    }
+                    let name = owner.map(|a| a.name).filter(|n| !n.is_empty());
+                    say(format!(
+                        "{} ist nicht mehr da, die Aufgabe ist wieder frei.",
+                        match name {
+                            Some(name) => format!("„{name}“"),
+                            None => "Der Agent".into(),
+                        }
+                    ));
+                    (task.state, task.assignee) = (TaskState::Open, None);
+                    changed.push(self.save_task(&task, 0, tries)?);
+                }
+                // It got the task from here, but did not start.
+                (TaskState::Open, Some(Some(agent))) if dealt > 0 => {
+                    let patience = if agent.state == AgentState::Working { 6 * START_WITHIN } else { START_WITHIN };
+                    if dealt > now - patience {
+                        continue;
+                    }
+                    task.assignee = None;
+                    if tries + 1 >= TRIES {
+                        task.state = TaskState::Blocked;
+                        say(format!(
+                            "{TRIES} Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen."
+                        ));
+                    }
+                    changed.push(self.save_task(&task, 0, tries + 1)?);
+                }
+                (TaskState::Open, None) if task.assignee.is_none() && deal => {
+                    let user = rules::user_of(&task.by);
+                    let fits = |h: &&mut Hand| {
+                        let a = &h.agent;
+                        // Sessions without a name did nothing yet, or run an older version.
+                        !h.busy
+                            && !a.deaf
+                            && !a.address.is_empty()
+                            && a.state == AgentState::Idle
+                            && a.project == task.project
+                            && rules::user_of(&a.handle) == user
+                    };
+                    let mut free: Vec<&mut Hand> = hands.iter_mut().filter(fits).collect();
+                    // Whoever wrote it down knows most about it.
+                    free.sort_by_key(|h| h.agent.handle != task.by);
+                    let n = free.len().max(1);
+                    let Some(hand) = free.into_iter().nth(tries as usize % n) else { continue };
+                    hand.busy = true;
+                    task.assignee = Some(hand.agent.handle.clone());
+                    changed.push(self.save_task(&task, now, tries)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(changed)
     }
 
     // --- claims ------------------------------------------------------------
@@ -1159,14 +1422,14 @@ mod tests {
     fn handles_and_private_chat() {
         let (mut db, anna, ben) = setup();
         let git = GitRef::default();
-        let a = db.register(&anna, "s1", "claude", "app", &git).unwrap();
-        let b = db.register(&anna, "s2", "claude", "app", &git).unwrap();
-        let c = db.register(&ben, "s1", "codex", "app", &git).unwrap();
+        let a = db.register(&anna, "s1", "claude", "app", &git, None, None).unwrap();
+        let b = db.register(&anna, "s2", "claude", "app", &git, None, None).unwrap();
+        let c = db.register(&ben, "s1", "codex", "app", &git, None, None).unwrap();
         assert_eq!(
             (a.handle.as_str(), b.handle.as_str(), c.handle.as_str()),
             ("anna/claude-1", "anna/claude-2", "ben/codex-1")
         );
-        assert_eq!(db.register(&anna, "s1", "claude", "app", &git).unwrap().handle, a.handle);
+        assert_eq!(db.register(&anna, "s1", "claude", "app", &git, None, None).unwrap().handle, a.handle);
 
         let (m, fresh) = db.send(&anna, "x", &a.handle, "ben/codex-1", "hi", &git).unwrap();
         assert!(fresh && !db.send(&anna, "x", &a.handle, "ben/codex-1", "hi", &git).unwrap().1);
@@ -1176,6 +1439,118 @@ mod tests {
         assert_eq!(code(db.messages(&ben, "anna/claude-1|anna/claude-2", None, 10)), ErrorCode::NotFound);
         assert_eq!(code(db.send(&anna, "z", "anna", "nobody", "hi", &git)), ErrorCode::NotFound);
         assert_eq!(db.device_left("dev-anna").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn agents_are_known_by_the_name_of_their_session() {
+        let (mut db, anna, ben) = setup();
+        let git = GitRef::default();
+        let add = |db: &mut Db, s: &Session, key: &str, name: &str| {
+            db.register(s, key, "claude", "app", &git, Some(name), None).unwrap()
+        };
+        let a = add(&mut db, &anna, "s1", " Login\n umbauen ");
+        assert_eq!((a.name.as_str(), a.address.as_str()), ("Login umbauen", "anna/login-umbauen"));
+        // Two sessions with one name, and one that looks like a handle.
+        let b = add(&mut db, &anna, "s2", "Login umbauen");
+        assert_eq!(b.address, "anna/login-umbauen-2");
+        let c = add(&mut db, &anna, "s3", "Claude 1");
+        assert_eq!(c.address, "anna/claude-1-2");
+        assert_eq!(add(&mut db, &ben, "s4", "登录").address(), "ben/claude-1");
+
+        // Names, handles and loose ones all find the same agent.
+        db.conn.execute("UPDATE agents SET seen = seen + 1 WHERE handle = 'anna/claude-3'", []).unwrap();
+        let n = std::cell::Cell::new(0);
+        let to = |db: &Db, to: &str| {
+            n.set(n.get() + 1);
+            db.send(&ben, &format!("m{}", n.get()), "ben", to, "hi", &git).unwrap().0.conv
+        };
+        assert_eq!(to(&db, "anna/login-umbauen"), "anna/claude-1|ben");
+        assert_eq!(to(&db, "@anna/claude-2"), "anna/claude-2|ben");
+        assert_eq!(to(&db, "anna/claude"), "anna/claude-3|ben");
+        assert!(db.send(&ben, "no", "ben", "anna/nobody", "hi", &git).is_err());
+        let (m, _) = db.send(&ben, "x", "ben", "#app", "@anna/login-umbauen-2 and @anna/codex, @all", &git).unwrap();
+        assert_eq!(m.mentions, ["anna/claude-2", "anna/codex", "all"]);
+        assert_eq!(db.messages(&ben, "ben|anna/login-umbauen", None, 9).unwrap().len(), 1);
+
+        // A new name leaves everything else as it was. So does a new session.
+        let a = db.agent_state(&anna, &a.handle, AgentState::Gone, None, Some("Anmeldung"), None).unwrap();
+        assert_eq!((a.handle.as_str(), a.address.as_str()), ("anna/claude-1", "anna/anmeldung"));
+        assert_eq!(to(&db, "anna/login-umbauen"), "anna/claude-1|ben");
+        assert_eq!(add(&mut db, &anna, "s2", "Login umbauen").address, "anna/login-umbauen");
+        let (m, _) = db.send(&ben, "y", "ben", "#app", "@anna/login-umbauen", &git).unwrap();
+        assert_eq!(m.mentions, ["anna/claude-2"]);
+        db.conn.execute("UPDATE agents SET seen = 1", []).unwrap();
+        assert_eq!(add(&mut db, &anna, "s5", "Neu").handle, "anna/claude-4");
+        // A tool call came before the session was known.
+        db.register(&anna, "pid-7", "claude", "app", &git, None, None).unwrap();
+        let known = db.register(&anna, "s6", "claude", "app", &git, None, Some("pid-7")).unwrap();
+        assert_eq!(known.handle, "anna/claude-5");
+    }
+
+    #[test]
+    fn no_task_is_forgotten() {
+        let (mut db, anna, ben) = setup();
+        let git = GitRef::default();
+        for (s, key, name) in [(&anna, "s1", "Eins"), (&anna, "s2", "Zwei"), (&ben, "s3", "Drei")] {
+            db.register(s, key, "claude", "app", &git, Some(name), None).unwrap();
+        }
+        let state = |db: &Db, s: &Session, handle: &str, state: AgentState, deaf: bool| {
+            db.agent_state(s, handle, state, None, None, Some(deaf)).unwrap();
+        };
+        let (one, two, three) = ("anna/claude-1", "anna/claude-2", "ben/claude-1");
+        let by = |t: &Task| t.assignee.clone().unwrap_or_default();
+        let start = now_ms();
+        let t = db.add_task(&anna, "app", "Testen", "", two, None, &git).unwrap();
+        // Time for somebody to take it by hand, then whoever wrote it gets it.
+        assert!(db.deal(start).unwrap().is_empty());
+        let after = |minutes: i64| now_ms() + minutes * MINUTE;
+        let dealt = db.deal(after(3)).unwrap();
+        assert_eq!((dealt.len(), by(&dealt[0]), dealt[0].state), (1, two.to_string(), TaskState::Open));
+        assert!(db.deal(after(4)).unwrap().is_empty());
+
+        // It does not start: the next one gets a chance, and in the end a person.
+        assert_eq!(by(&db.deal(after(14)).unwrap()[0]), "");
+        assert_eq!(by(&db.deal(after(17)).unwrap()[0]), one);
+        assert_eq!(by(&db.deal(after(30)).unwrap()[0]), "");
+        assert_eq!(by(&db.deal(after(33)).unwrap()[0]), two);
+        let stuck = &db.deal(after(50)).unwrap()[0];
+        assert!(stuck.state == TaskState::Blocked && stuck.body.contains("3 Versuche"), "{stuck:?}");
+
+        // Nobody works for somebody else unasked, asleep, or twice at a time.
+        db.update_task(&anna, t.id, Some(TaskState::Done), None, None, one).unwrap();
+        db.add_task(&anna, "app", "A", "", "anna", None, &git).unwrap();
+        db.add_task(&anna, "app", "B", "", "anna", None, &git).unwrap();
+        state(&db, &anna, one, AgentState::Idle, true);
+        assert_eq!(by(&db.deal(after(3)).unwrap()[0]), two);
+        assert!(db.deal(after(4)).unwrap().is_empty());
+        state(&db, &anna, one, AgentState::Idle, false);
+        db.set_deal(&anna, "app", false).unwrap();
+        assert!(db.deal(after(4)).unwrap().is_empty());
+        db.set_deal(&anna, "app", true).unwrap();
+        assert_eq!(by(&db.deal(after(4)).unwrap()[0]), one);
+
+        // A session ends in the middle of its work and does not come back.
+        let t = db.add_task(&ben, "app", "C", "", three, Some(three), &git).unwrap();
+        assert_eq!(t.state, TaskState::Doing);
+        state(&db, &ben, three, AgentState::Gone, false);
+        assert!(!db.deal(after(5)).unwrap().iter().any(|x| x.id == t.id));
+        let freed = db.deal(after(16)).unwrap().into_iter().find(|x| x.id == t.id).unwrap();
+        assert!(freed.state == TaskState::Open && by(&freed).is_empty(), "{freed:?}");
+        assert!(freed.body.contains("„Drei“ ist nicht mehr da"), "{freed:?}");
+    }
+
+    #[test]
+    fn a_database_from_an_older_version_gets_the_new_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL) STRICT;
+             INSERT INTO projects VALUES ('app', 'App', 1);",
+        )
+        .unwrap();
+        let mut db = Db::setup(conn).unwrap();
+        let s = Session { device: "web".into(), device_name: "web".into(), user: String::new(), owner: true };
+        assert_eq!(db.projects(&s).unwrap()[0].deal, Some(true));
+        db.create_project(&s, "neu", "Neu", &[]).unwrap();
     }
 
     #[test]
