@@ -1,8 +1,8 @@
 // The overview of one project.
 
 import { ask, inApp, local } from "./api.js";
-import { ago, h, markdown, plural, stamp, tone, who } from "./core.js";
-import { activeAgents, blocked, load, mayEdit, mayManage, project as projectOf, state } from "./store.js";
+import { ago, h, markdown, mood, plural, stamp, tone, who } from "./core.js";
+import { activeAgents, load, mayEdit, mayManage, project as projectOf, state, stuck as stuckTask } from "./store.js";
 import { attempt, avatar, button, confirm, empty, goto, icon, menu, name, progress, snippet, STATES, toast } from "./parts.js";
 import { address, links, newNote, readNote } from "./notes.js";
 import { skyPreview } from "./map.js";
@@ -49,7 +49,7 @@ export function projectView({ project }) {
       const p = projectOf(project);
       if (!p) return h("div", { class: "centre" }, empty("folder", "Dieses Projekt gibt es nicht", "Es wurde gelöscht, oder du bist kein Mitglied mehr.", button("Zur Startseite", () => goto("#/"))));
       const tasks = state.tasks.get(project) ?? [], count = ["open", "doing", "blocked", "done"].map((s) => tasks.filter((t) => t.state === s).length);
-      const stuck = blocked().filter((t) => t.project === project), now = tasks.filter((t) => t.state === "doing"), next = tasks.filter((t) => t.state === "open");
+      const stuck = tasks.filter(stuckTask), now = tasks.filter((t) => t.state === "doing"), next = tasks.filter((t) => t.state === "open");
       const agents = activeAgents(project), notes = state.graph.nodes.filter((n) => n.project === project), claims = state.claims.get(project) ?? [];
       const people = p.members.map(([user]) => state.people.find((x) => x.name === user) ?? { name: user });
       const mine = (t) => h("a", { class: "line task-line", href: `#/p/${project}/aufgaben/${t.id}` }, t.assignee ? avatar(t.assignee, 24) : h("span", { class: "avatar none", style: { "--size": "24px" } }), h("span", { class: "grow" }, t.title), h("small", {}, ago(t.updated)));
@@ -72,7 +72,7 @@ export function projectView({ project }) {
           h("section", { class: "card sky-card" }, notes.length ? skyPreview(project) : empty("map", "Karte", "Erscheint mit der ersten Notiz."), notes.length ? h("a", { class: "sky-label", href: `#/p/${project}/karte` }, h("b", {}, plural(notes.length, "Notiz", "Notizen")), icon("right", 15)) : ""),
           h("section", { class: "card" }, h("header", { class: "section-head" }, h("h2", {}, "Dabei"), mayManage(p) ? button("Einladen", () => invite(project), { icon: "invite", kind: "small" }) : ""),
             people.length ? people.map((x) => h("div", { class: "member" }, h("a", { class: "line", href: `#/team/${x.name}` }, avatar(x.name, 34, x), h("span", { class: "grow" }, h("b", {}, who(x.name).name), h("small", {}, x.online ? "online" : x.seen ? `zuletzt ${ago(x.seen)}` : "noch nicht da"))),
-              agents.filter((a) => who(a.handle).user === x.name).map((a) => h("div", { class: "line sub", title: a.note }, avatar(a.handle, 24, a), h("span", { class: "grow" }, h("b", {}, who(a.handle).name), h("small", {}, a.note?.replace(/^#\d+ /, "") || (a.state === "working" ? "arbeitet" : "bereit"))))))) : h("p", { class: "weak" }, "Noch niemand. Lade jemanden ein.")),
+              agents.filter((a) => who(a.handle).user === x.name).map((a) => h("div", { class: "line sub", title: a.note || mood(a)[1] }, avatar(a.handle, 24, a), h("span", { class: "grow" }, h("b", {}, who(a.handle).name), h("small", {}, a.note?.replace(/^#\d+ /, "") || mood(a)[0])))))) : h("p", { class: "weak" }, "Noch niemand. Lade jemanden ein.")),
           claims.length ? h("section", { class: "card" }, h("h2", {}, "Gerade reserviert"), h("p", { class: "weak" }, "Andere Agents lassen diese Dateien in Ruhe."), claims.map((c) => h("div", { class: "line", title: c.reason }, avatar(c.by, 22), h("code", { class: "grow" }, c.path), h("small", {}, `noch ${Math.max(1, Math.round((c.expires - Date.now()) / 60000))} Min.`)))) : "",
           mayEdit(p) ? button("Neue Notiz", () => newNote(project), { icon: "plus" }) : "")));
     },

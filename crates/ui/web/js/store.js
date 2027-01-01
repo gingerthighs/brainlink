@@ -1,7 +1,7 @@
 // What the page knows. Views read `state`, and are painted again on a change.
 
 import { ask, inApp, live, local } from "./api.js";
-import { spreadTones } from "./core.js";
+import { introduce, spreadTones, who } from "./core.js";
 
 export const state = {
   /// "start", "signin" (web page), "join" (app without a server) or "ready".
@@ -106,7 +106,10 @@ export async function load() {
       p.seen = Math.max(p.seen, ...own.map((d) => d.last_seen));
     }
   }
-  if (agents) state.agents = agents.agents;
+  if (agents) {
+    state.agents = agents.agents;
+    introduce(state.agents);
+  }
   if (devices) state.devices = devices.devices;
   if (chats) setChats(chats.messages);
   if (!isOnline()) lost();
@@ -182,6 +185,7 @@ function hear(event) {
       const at = state.agents.findIndex((a) => a.handle === event.handle);
       if (at < 0) state.agents.push(event);
       else state.agents[at] = event;
+      introduce([event]);
       break;
     }
     case "task": {
@@ -255,7 +259,24 @@ export const project = (id) => state.projects.find((p) => p.id === id);
 export const activeAgents = (id) => state.agents.filter((a) => a.state !== "gone" && (!id || a.project === id));
 export const mayEdit = (p) => inApp && p && p.access !== "read";
 export const mayManage = (p) => state.me.owner || p?.access === "admin";
-export const blocked = () => [...state.tasks.values()].flat().filter((t) => t.state === "blocked");
+const PATIENCE = 30 * 60000;
+/// Why a task does not get on without a person, or nothing.
+export function stuck(task) {
+  if (task.state === "blocked") return task.body.split("\n").filter(Boolean).at(-1)?.replace(/^\[[^\]]+\]\s*/, "") || "Kommt allein nicht weiter.";
+  if (task.state === "done") return "";
+  if (task.assignee && !task.assignee.includes("/")) return task.assignee === state.me.user ? "Diese Aufgabe ist für dich." : "";
+  // Everybody looks after their own tasks. The page of the server shows all.
+  const mine = !state.me.user || [task.by, task.assignee].some((x) => x?.split("/")[0] === state.me.user);
+  if (!mine || Date.now() - task.updated < PATIENCE) return "";
+  const agent = state.agents.find((a) => a.handle === task.assignee);
+  if (!task.assignee && project(task.project)?.deal === false) return "";
+  if (!task.assignee) return "Seit einer Weile frei, aber kein Agent kann sie übernehmen.";
+  if (agent?.state === "working") return "";
+  return task.state === "doing" ? `„${who(task.assignee).name}“ hat aufgehört, ohne sie abzuschließen.` : `„${who(task.assignee).name}“ hat nicht angefangen.`;
+}
+
+/// Every task that waits for a person.
+export const blocked = () => [...state.tasks.values()].flat().filter(stuck);
 
 /// What waits for a person: stuck tasks, and messages to the reader.
 export function waiting() {

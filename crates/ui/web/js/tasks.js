@@ -2,11 +2,11 @@
 
 import { ask, inApp } from "./api.js";
 import { ago, excerpt, h, markdown, stamp, who } from "./core.js";
-import { activeAgents, project as projectOf, state } from "./store.js";
-import { attempt, avatar, button, dialog, empty, icon, name, STATES } from "./parts.js";
+import { activeAgents, project as projectOf, state, stuck } from "./store.js";
+import { attempt, avatar, button, dialog, empty, icon, name, STATES, toast } from "./parts.js";
 import { links } from "./notes.js";
 
-/// Notes that agents add to a task are lines that start with `[handle]`.
+/// Notes that agents add to a task are lines that start with `[address]`.
 function split(body) {
   const text = [], notes = [];
   for (const line of body.split("\n")) {
@@ -75,9 +75,14 @@ export function tasksView({ project, rest }) {
       ondragstart: (e) => { e.dataTransfer.setData("text/plain", String(task.id)); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("dragged"); },
       ondragend: (e) => { e.currentTarget.classList.remove("dragged"); over = null; paint(); },
     }, h("h3", {}, task.title), last ? h("p", { class: "last" }, excerpt(last.text, 110)) : text ? h("p", { class: "last" }, excerpt(text, 110)) : "",
+    task.state !== "blocked" && stuck(task) ? h("p", { class: "late" }, icon("alert", 13), stuck(task)) : "",
     h("footer", {}, task.assignee ? [avatar(task.assignee, 24, state.agents.find((a) => a.handle === task.assignee && a.state !== "gone") ?? {}), name(task.assignee)] : h("span", { class: "weak" }, task.state === "done" ? "" : "frei"), h("span", { class: "grow" }), notes.length > 1 ? h("span", { class: "weak" }, icon("chat", 13), notes.length) : "", h("small", {}, ago(task.updated))));
   };
 
+  const deal = attempt(async (e) => {
+    await ask("project_deal", { project, on: e.target.checked });
+    toast(e.target.checked ? "Freie Aufgaben gehen jetzt von selbst an deine Agents." : "Freie Aufgaben bleiben liegen, bis sie jemand nimmt.");
+  });
   const column = ([id, title]) => {
     const own = list().filter((t) => t.state === id).sort((a, b) => b.updated - a.updated), some = id === "done" && !all ? own.slice(0, 8) : own;
     return h("section", {
@@ -87,6 +92,8 @@ export function tasksView({ project, rest }) {
       ondrop: (e) => { e.preventDefault(); over = null; const task = list().find((t) => t.id === Number(e.dataTransfer.getData("text/plain"))); if (task) move(task, id); paint(); },
     }, h("header", {}, h("i", { class: `dot ${id}` }), h("h2", {}, title), h("span", { class: "weak" }, own.length), h("span", { class: "grow" }), id === "open" && may() ? button("", () => { adding = !adding; paint(); if (adding) document.querySelector(".add input")?.focus(); }, { icon: "plus", title: "Neue Aufgabe", kind: "quiet" }) : ""),
     id === "open" && adding ? h("form", { class: "add card", onsubmit: add }, h("input", { placeholder: "Was ist zu tun? Enter legt an", "aria-label": "Neue Aufgabe", maxlength: 200, onkeydown: (e) => { if (e.key === "Escape") { adding = false; paint(); } } })) : "",
+    id === "open" && projectOf(project)?.deal !== undefined ? h("label", { class: "check deal", title: "Nach zwei Minuten bekommt ein freier Agent von dir die Aufgabe und wird geweckt. Agents von anderen bekommen sie nie von selbst." },
+      h("input", { type: "checkbox", checked: projectOf(project).deal, disabled: !may(), onchange: deal }), "Von selbst verteilen") : "",
     h("div", { class: "column-list" }, some.map(card), some.length < own.length ? button(`${own.length - some.length} ältere zeigen`, () => { all = true; paint(); }, { kind: "link" }) : "", own.length ? "" : h("p", { class: "hollow" }, { open: "Nichts offen", doing: "Gerade macht niemand etwas", blocked: "Nichts hängt fest", done: "Noch nichts fertig" }[id])));
   };
 

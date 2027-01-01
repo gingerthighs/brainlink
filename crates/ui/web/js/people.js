@@ -1,7 +1,7 @@
 // People, their devices and agents. Inviting, and rights in projects.
 
 import { ask, inApp, local } from "./api.js";
-import { ago, capital, h, plural, slug, tone, who } from "./core.js";
+import { ago, capital, h, mood, plural, slug, tone, who } from "./core.js";
 import { activeAgents, load, mayManage, project as projectOf, state } from "./store.js";
 import { attempt, avatar, button, confirm, copy, dialog, empty, goto, icon, menu, snippet, tile, toast } from "./parts.js";
 import { privateAddress } from "./chat.js";
@@ -97,7 +97,7 @@ export function teamView({ rest }) {
           h("p", { class: "weak" }, p.online ? "ist online" : p.seen ? `war zuletzt ${ago(p.seen)} da` : "war noch nicht da", p.owner ? " · darf alles" : "")),
         inApp && !self ? button("Schreiben", () => goto(privateAddress(p.name)), { icon: "chat" }) : "", state.me.owner || self ? button("", (e) => menu(e, [{ icon: "device", label: "Neues Gerät hinzufügen", run: () => invite(null, p.name) }]), { icon: "more", title: `Mehr zu ${capital(p.name)}`, kind: "quiet" }) : ""),
         own.length ? h("section", {}, h("h4", {}, plural(own.length, "Agent", "Agents")), own.map((a) => h(inApp ? "a" : "div", { class: "line tall", href: inApp ? privateAddress(a.handle) : null }, avatar(a.handle, 32, a),
-          h("span", { class: "grow" }, h("b", {}, who(a.handle).name), h("small", {}, a.note?.replace(/^#\d+ /, "") || (a.state === "working" ? "arbeitet" : "bereit"))), h("span", { class: "chip" }, projectOf(a.project)?.name ?? a.project)))) : "",
+          h("span", { class: "grow" }, h("b", {}, who(a.handle).name), h("small", {}, a.note?.replace(/^#\d+ /, "") || mood(a)[0])), h("span", { class: "chip" }, projectOf(a.project)?.name ?? a.project)))) : "",
         devices.length ? h("section", {}, h("h4", {}, plural(devices.length, "Gerät", "Geräte")), devices.map((d) => h("div", { class: "line" }, icon("device", 17), h("span", { class: "grow" }, d.name), h("small", { class: d.online ? "good" : "" }, d.online ? "online" : ago(d.last_seen)),
           button("", () => confirm(`„${d.name}“ sperren?`, `${capital(p.name)} kann sich mit diesem Gerät nicht mehr verbinden. Für einen neuen Zugang braucht es eine neue Einladung.`, "Sperren", async () => { await ask("device_revoke", { id: d.id }); toast("Gerät gesperrt"); await load(); }), { icon: "lock", title: "Gerät sperren", kind: "quiet" })))) : "",
         projects.length ? h("footer", {}, projects.map((x) => h("a", { class: "chip", href: `#/p/${x.id}` }, h("i", { class: "dot", style: { background: tone(x.id)["--a"] } }), x.name, h("small", {}, ACCESS[x.members.find(([n]) => n === p.name)[1]])))) : "");

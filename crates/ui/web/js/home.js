@@ -1,7 +1,7 @@
 // The first page: what goes on, and what waits for a person.
 
-import { ago, capital, day, excerpt, h, noteName, plural, stamp, tone, who } from "./core.js";
-import { activeAgents, isOnline, state, waiting } from "./store.js";
+import { ago, capital, day, excerpt, h, mood, noteName, plural, stamp, tone, who } from "./core.js";
+import { activeAgents, isOnline, state, stuck, waiting } from "./store.js";
 import { avatar, bars, button, empty, icon, progress, stack, tile } from "./parts.js";
 import { address } from "./notes.js";
 import { emblem, skyPreview } from "./map.js";
@@ -14,7 +14,7 @@ const greeting = () => {
 
 /// One sentence that says it all.
 function summary() {
-  const working = state.agents.filter((a) => a.state === "working").length, idle = activeAgents().length - working, wait = waiting().length;
+  const working = state.agents.filter((a) => a.state === "working").length, idle = activeAgents().filter((a) => a.state !== "working" && !a.deaf).length, wait = waiting().length;
   const now = working ? `${plural(working, "Agent arbeitet", "Agents arbeiten")} gerade${idle ? `, ${idle === 1 ? "einer ist" : `${idle} sind`} bereit` : ""}.`
     : idle ? `${plural(idle, "Agent ist", "Agents sind")} bereit.` : isOnline() ? "Gerade ist kein Agent unterwegs." : "Ohne Verbindung siehst du den letzten Stand.";
   return [now, " ", wait ? h("b", {}, wait === 1 ? "Eine Sache wartet auf dich." : `${wait} Dinge warten auf dich.`) : "Nichts wartet auf dich."];
@@ -27,15 +27,14 @@ export function waitingRow({ task, message }) {
     return h("a", { class: "wait", href: to, key: message.id }, avatar(message.from, 36), h("div", { class: "grow" },
       h("b", {}, `${who(message.from).name} ${group ? "erwähnt dich" : "schreibt dir"}`), h("p", {}, excerpt(message.body, 160))), h("span", { class: "weak" }, ago(message.at)), icon("right", 16));
   }
-  const reason = task.body.split("\n").filter(Boolean).at(-1)?.replace(/^\[[^\]]+\]\s*/, "");
   return h("a", { class: "wait", href: `#/p/${task.project}/aufgaben/${task.id}`, key: `task-${task.id}` }, h("span", { class: "sign" }, icon("alert", 18)), h("div", { class: "grow" },
-    h("b", {}, task.title), h("p", {}, reason || "Kommt allein nicht weiter.")), task.assignee ? avatar(task.assignee, 26) : "", h("span", { class: "weak" }, state.projects.find((p) => p.id === task.project)?.name), icon("right", 16));
+    h("b", {}, task.title), h("p", {}, stuck(task))), task.assignee ? avatar(task.assignee, 26) : "", h("span", { class: "weak" }, state.projects.find((p) => p.id === task.project)?.name), icon("right", 16));
 }
 
 export function agentCard(a) {
   const w = who(a.handle), files = (state.claims.get(a.project) ?? []).filter((c) => c.by === a.handle);
   return h("article", { class: `card agent-card ${a.state}`, key: a.handle }, h("header", {}, avatar(a.handle, 42, a),
-    h("div", { class: "grow" }, h("h3", {}, w.name), h("p", { class: "weak" }, `von ${w.person} · ${a.device}`)), h("span", { class: `state ${a.state}` }, a.state === "working" ? "arbeitet" : "bereit")),
+    h("div", { class: "grow" }, h("h3", {}, w.name), h("p", { class: "weak" }, `${w.program} von ${w.person} · ${a.device}`)), h("span", { class: `state ${a.state}`, title: mood(a)[1] }, mood(a)[0])),
   h("p", { class: "doing" }, a.note ? a.note.replace(/^#\d+ /, "") : a.state === "working" ? "Ist bei der Arbeit." : "Wartet auf die nächste Aufgabe."),
   h("footer", {}, h("a", { class: "chip", href: `#/p/${a.project}` }, h("i", { class: "dot", style: { background: tone(a.project)["--a"] } }), state.projects.find((p) => p.id === a.project)?.name ?? a.project),
     a.git?.branch ? h("span", { class: "chip" }, icon("branch", 13), a.git.branch) : "", files.length ? h("span", { class: "chip", title: files.map((f) => f.path).join("\n") }, icon("lock", 13), plural(files.length, "Datei", "Dateien")) : ""));
@@ -99,7 +98,8 @@ export function homeView() {
               state.me.owner ? button("Jemanden einladen", () => invite(), { icon: "invite" }) : ""))),
         wait.length ? h("section", {}, h("h2", {}, "Wartet auf dich"), h("div", { class: "card list" }, wait.slice(0, 6).map(waitingRow))) : "",
         agents.length ? h("section", {}, h("h2", {}, "Gerade dabei"), busy.length ? h("div", { class: "grid agents" }, busy.slice(0, 9).map(agentCard)) : "",
-          ready.length ? h("p", { class: "ready" }, h("span", { class: "weak" }, "Bereit:"), ready.slice(0, 12).map((a) => h("a", { class: "pill", href: `#/p/${a.project}`, title: `${a.device}, ${a.project}`, key: a.handle }, avatar(a.handle, 22), h("b", {}, who(a.handle).name), h("span", {}, who(a.handle).person)))) : "") : "",
+          [["Bereit:", ready.filter((a) => !a.deaf)], ["Schläft bis zur nächsten Eingabe:", ready.filter((a) => a.deaf)]].map(([label, list]) => list.length ? h("p", { class: "ready", key: label }, h("span", { class: "weak" }, label),
+            list.slice(0, 12).map((a) => h("a", { class: "pill", href: `#/p/${a.project}`, title: `${who(a.handle).program} auf ${a.device}, ${a.project}. ${mood(a)[1]}`, key: a.handle }, avatar(a.handle, 22), h("b", {}, who(a.handle).name), h("span", {}, who(a.handle).person)))) : "")) : "",
         h("section", {}, h("header", { class: "section-head" }, h("h2", {}, "Projekte"), button("Neues Projekt", newProject, { icon: "plus" })),
           fresh ? h("div", { class: "card" }, empty("folder", "Noch kein Projekt", "Ein Projekt verbindet die Ordner, Notizen und Aufgaben, an denen ihr gemeinsam arbeitet.")) : h("div", { class: "grid projects" }, state.projects.map(projectCard))),
         state.moments.length ? h("div", { class: "columns" }, h("section", { class: "card" }, h("h2", {}, "Was zuletzt passiert ist"), timeline(state.moments)), talk()) : "");

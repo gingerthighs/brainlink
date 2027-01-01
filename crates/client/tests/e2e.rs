@@ -131,7 +131,20 @@ impl Pc {
     fn cmd(home: &Path, vault: &Path, repo: &Path) -> Command {
         let mut cmd = Command::new(program("brainlink"));
         cmd.env("BRAINLINK_HOME", home).env("BRAINLINK_VAULT", vault).env("BRAINLINK_RELAY", "off").current_dir(repo);
+        // Never the agents of whoever runs the tests.
+        for (name, agent) in [("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"), ("XDG_CONFIG_HOME", "config")] {
+            cmd.env(name, home.with_file_name(agent));
+        }
+        cmd.env("CLAUDE_CODE_ENTRYPOINT", "cli").env_remove("CLAUDE_CODE_SESSION_ATTENDED");
         cmd
+    }
+    /// What Claude Code writes down about a running session. The tests are the
+    /// agent process here.
+    fn name_session(&self, name: &str, source: &str) {
+        let dir = self.home.with_file_name("claude").join("sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = json!({"sessionId": "s1", "name": name, "nameSource": source}).to_string();
+        std::fs::write(dir.join(format!("{}.json", std::process::id())), text).unwrap();
     }
     fn run(&self, args: &[&str]) -> String {
         let out = Self::cmd(&self.home, &self.vault, &self.repo).args(args).output().unwrap();
@@ -191,6 +204,8 @@ impl Pc {
 
 impl Drop for Pc {
     fn drop(&mut self) {
+        // A test may have started another one in the background.
+        self.run(&["stop"]);
         let _ = self.service.kill();
         let _ = self.service.wait();
     }
@@ -422,11 +437,16 @@ fn agents_talk_and_wake_each_other() {
     assert!(text.contains("\"decision\":\"block\"") && text.contains("yes"), "{text}");
     assert_eq!(anna.hook("stop", json!({})).1, "");
 
-    // A new prompt ends the waiting hook without waking the agent.
+    // The next hook takes over from the one before. It also brings news to an
+    // agent in the middle of its work.
     let sleeping = ben.hook_child("wait", json!({}));
     std::thread::sleep(Duration::from_millis(500));
     ben.hook("prompt", json!({}));
+    let working = ben.hook_child("listen", json!({}));
     assert_eq!(finish(sleeping), (0, String::new()));
+    a.ok("msg_send", json!({"to": "ben/claude-1", "text": "stop, wrong branch"}));
+    let (code, text) = finish(working);
+    assert!(code == 2 && text.contains("wrong branch"), "{text}");
 
     // The user may join in, and is recognised as the user.
     ben.run(&["send", "ben/claude-1", "please", "stop"]);
@@ -434,6 +454,7 @@ fn agents_talk_and_wake_each_other() {
     assert!(text.contains("ben (your user)") && text.contains("please stop"), "{text}");
 
     // Two agents cannot keep each other busy forever.
+    ben.hook("prompt", json!({}));
     let mut woken = 0;
     for n in 0..20 {
         a.ok("msg_send", json!({"to": "ben/claude-1", "text": format!("ping {n}")}));
@@ -466,6 +487,92 @@ fn agents_talk_and_wake_each_other() {
     // An agent that ends disappears for the others.
     drop(a);
     until("agent left", || (!b.ok("brain_status", json!({})).contains("anna/claude-1")).then_some(()));
+}
+
+#[test]
+fn sessions_have_names_and_nothing_is_left_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, anna, ben) = team(dir.path());
+    let (mut a, mut b) = (anna.mcp(), ben.mcp());
+
+    // A tool call before the first hook is the same session, not one more agent.
+    a.ok("brain_status", json!({}));
+    anna.name_session("repo-3f", "derived");
+    assert!(anna.hook("start", json!({})).1.contains("You are anna/claude-1 in"));
+    anna.name_session("Login umbauen", "auto");
+    let others = |b: &mut Mcp| {
+        let text = b.ok("brain_status", json!({}));
+        text.lines().find(|l| l.starts_with("Online:")).unwrap_or_default().to_string()
+    };
+    let online = until("name", || Some(others(&mut b)).filter(|l| l.contains("anna/login-umbauen")));
+    assert!(!online.contains("claude-1") && online.matches("anna/").count() == 1, "{online}");
+
+    // No hook waits, so nothing can wake it. The sender gets to know that.
+    until("asleep", || others(&mut b).contains("asleep until").then_some(()));
+    let text = b.ok("msg_send", json!({"to": "anna/login-umbauen", "text": "hello?"}));
+    assert!(text.contains("cannot be woken now"), "{text}");
+    assert!(anna.hook("prompt", json!({})).1.contains("hello?"));
+
+    // From the start of a session on, a hook waits. It survives an update.
+    let sleeping = anna.hook_child("open", json!({"source": "startup"}));
+    until("awake", || others(&mut b).contains("umbauen (idle").then_some(()));
+    anna.run(&["stop"]);
+    std::thread::sleep(Duration::from_millis(500));
+    anna.run(&["start"]);
+    until("awake again", || others(&mut b).contains("umbauen (idle").then_some(()));
+    let text = b.ok(
+        "task",
+        json!({"action": "add", "title": "Write tests", "text": "all\nof them", "assignee": "anna/claude"}),
+    );
+    assert!(text.contains("#1 [open] Write tests → anna/login-umbauen"), "{text}");
+    let (code, text) = finish(sleeping);
+    assert!(code == 2 && text.contains("#1 Write tests (from ben/claude-1; yours now)\n  all\n  of them"), "{text}");
+    // Once is enough.
+    assert_eq!(anna.hook("stop", json!({})).1, "");
+
+    let text = b.ok("msg_send", json!({"to": "anna", "text": "please have a look"}));
+    assert!(text.contains("is a person"), "{text}");
+    assert!(b.ok("msg_send", json!({"text": "anybody?"})).contains("wakes nobody"));
+    assert!(b.ok("msg_send", json!({"text": "@anna/nobody?"})).contains("Not there: anna/nobody"));
+
+    // A new title arrives by itself, and the old messages stay with the session.
+    anna.name_session("Anmeldung fertig", "user");
+    until("new name", || others(&mut b).contains("anna/anmeldung-fertig").then_some(()));
+    assert!(b.ok("msg_inbox", json!({"history_with": "anna/anmeldung-fertig"})).contains("hello?"));
+    drop(a);
+    until("left", || (!b.ok("brain_status", json!({})).contains("Online: anna")).then_some(()));
+    let text = b.ok("msg_send", json!({"to": "anna/anmeldung-fertig", "text": "bye"}));
+    assert!(text.contains("is closed"), "{text}");
+    anna.run(&["stop"]);
+}
+
+#[test]
+fn setup_follows_an_update_but_leaves_other_copies_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let cmd = || Pc::cmd(&home, &dir.path().join("vault"), dir.path());
+    let claude = dir.path().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(claude.join("CLAUDE.md"), "# Mine\n").unwrap();
+    assert!(cmd().args(["setup", "claude"]).output().unwrap().status.success());
+    let read = |name: &str| std::fs::read_to_string(claude.join(name)).unwrap();
+    assert!(read("CLAUDE.md").starts_with("# Mine\n") && read("CLAUDE.md").contains("## BrainLink"));
+    for event in ["start", "open", "prompt", "listen", "edit", "wait", "end"] {
+        assert!(read("settings.json").contains(&format!("hook claude {event}")), "{event}");
+    }
+    // As an older version left it behind.
+    let old = read("settings.json").replace("hook claude listen", "hook claude wait");
+    for (text, changes) in [
+        (old.clone(), true),
+        (old.replace("brainlink.exe hook", "other hook").replace("brainlink hook", "other hook"), false),
+    ] {
+        std::fs::write(claude.join("settings.json"), &text).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        // Starts the service.
+        assert!(cmd().arg("status").output().unwrap().stdout.starts_with(b"Not connected"));
+        assert_eq!(read("settings.json") != text, changes);
+        assert!(cmd().arg("stop").output().unwrap().status.success());
+    }
 }
 
 #[test]

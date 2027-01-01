@@ -3,14 +3,17 @@
 //! A hook must never get in the way of the agent. If anything goes wrong it
 //! stays silent and exits with 0.
 
-use crate::{local, sys};
-use brainlink_proto::ipc::{Caller, LocalReq, LocalRes};
+use crate::{local, setup, sys};
+use brainlink_proto::ipc::{Caller, Client, LocalReq, LocalRes};
 use serde_json::{Value, json};
 use std::io::Read;
+use std::time::Duration;
 
 /// Exit code 2 of a Claude Code hook with `asyncRewake` wakes the session.
 const WAKE: i32 = 2;
-const WAIT_SECONDS: u64 = 12 * 3600;
+/// A session may stay open over a long weekend.
+pub const WAIT_SECONDS: u64 = 7 * 24 * 3600;
+const RETRY: Duration = Duration::from_secs(3);
 
 pub fn run(agent: &str, event: &str) -> i32 {
     let mut input = String::new();
@@ -28,6 +31,8 @@ pub fn run(agent: &str, event: &str) -> i32 {
             .unwrap_or_else(|| std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()),
         ancestors: sys::ancestors(),
         program: None,
+        config: Some(setup::config_dir(agent)),
+        name: None,
     };
     let ours = input["prompt"].as_str().is_some_and(is_automatic);
     let req = match event {
@@ -35,12 +40,19 @@ pub fn run(agent: &str, event: &str) -> i32 {
         "prompt" if ours => LocalReq::Woken { caller },
         "prompt" => LocalReq::Poll { caller, human: true },
         "stop" => LocalReq::Poll { caller, human: false },
-        "wait" => LocalReq::Wait { caller, seconds: if stays_open() { WAIT_SECONDS } else { 0 } },
+        "wait" | "listen" | "open" if !stays_open() => return 0,
+        // The same session goes on, and its hook still waits.
+        "open" if input["source"] == "compact" => return 0,
+        // Without a terminal, Claude Code may hold back a new session until
+        // all hooks of its start have ended, even asynchronous ones.
+        "open" if std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e != "cli") => return 0,
+        "wait" | "listen" | "open" => LocalReq::Wait { caller, seconds: WAIT_SECONDS, busy: event == "listen" },
         "edit" => LocalReq::BeforeEdit { caller, files: edited_files(&input["tool_input"]) },
         "end" => LocalReq::SessionEnd { caller },
         _ => return 0,
     };
-    let Ok(LocalRes::Text { text }) = local::call(&req) else { return 0 };
+    let res = if matches!(req, LocalReq::Wait { .. }) { wait(&req) } else { local::call(&req).ok() };
+    let Some(LocalRes::Text { text }) = res else { return 0 };
     if text.is_empty() {
         return 0;
     }
@@ -51,7 +63,7 @@ pub fn run(agent: &str, event: &str) -> i32 {
         "edit" => context("PreToolUse"),
         // "block" means: do not stop yet, here is something to look at.
         "stop" => json!({"decision": "block", "reason": text}),
-        "wait" => {
+        "wait" | "listen" | "open" => {
             eprintln!("{text}");
             return WAKE;
         }
@@ -59,6 +71,28 @@ pub fn run(agent: &str, event: &str) -> i32 {
     };
     println!("{output}");
     0
+}
+
+/// Waits for news, also while the service is replaced by an update. Giving up
+/// there would leave every idle session deaf until its user types something.
+fn wait(req: &LocalReq) -> Option<LocalRes> {
+    let parents = sys::ancestors();
+    if let Ok(res) = local::connect().ok()?.call(req) {
+        return Some(res);
+    }
+    loop {
+        std::thread::sleep(RETRY);
+        // Does the agent still live?
+        if sys::ancestors() != parents {
+            return None;
+        }
+        // Does not start the service: somebody may have stopped it on purpose.
+        if let Ok(mut client) = Client::connect()
+            && let Ok(res) = client.call(req)
+        {
+            return Some(res);
+        }
+    }
 }
 
 /// A single `claude -p "..."` ends after its answer, but only once all hooks are

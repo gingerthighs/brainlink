@@ -29,7 +29,9 @@ pub fn definitions() -> Value {
         tool(
             "brain_status",
             "Who you are in BrainLink, who else works on this project, open tasks, file claims, latest handoff.",
-            json!({}),
+            json!({
+                "name": text("Only if you have no name yet: what you work on, 2-4 words")
+            }),
             &[],
             true
         ),
@@ -74,7 +76,7 @@ pub fn definitions() -> Value {
         ),
         tool(
             "msg_send",
-            "Send a chat message. Use '#project' for the group, '#project/topic' for a topic, 'user/agent' or 'user' for private chat. Mention @user/agent or @all in a group to wake agents.",
+            "Send a chat message. It wakes an agent: 'user/agent' (see brain_status, or 'user/claude' for whoever is there), or @user/agent, @user, @all in a group. '#project' and '#project/topic' without a mention wake nobody, and 'user' is the person.",
             json!({
                 "to": text("Recipient. Default: the group chat of this project"),
                 "text": text("Message")
@@ -94,7 +96,7 @@ pub fn definitions() -> Value {
         ),
         tool(
             "task",
-            "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set state 'doing' before you start.",
+            "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set 'doing' before you start, 'done' at the end, or 'blocked' with the reason if you need a person. Free tasks go to idle agents after a while; an assignee is woken.",
             json!({
                 "action": {"type": "string", "enum": ["list", "add", "update"]},
                 "id": {"type": "integer"},
@@ -158,6 +160,11 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
         );
     };
     service.update(&s.key, |s| s.active = now_ms());
+    if let Some(title) = arg(args, "name").map(rules::title).filter(|n| name == "brain_status" && !n.is_empty())
+        && s.name.is_none()
+    {
+        service.rename(&s.key, Some(title)).await;
+    }
     let who = s.handle.clone().unwrap_or_else(|| service.user());
     let project = s.project.clone();
     let mut out = match name {
@@ -176,7 +183,8 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
                 }
             } else {
                 let line = |h: &Hit| {
-                    format!("## {} › {}\n({}, {})\n{}", h.path, h.heading, h.by, when(h.updated), h.snippet.trim())
+                    let by = service.address(&h.by);
+                    format!("## {} › {}\n({by}, {})\n{}", h.path, h.heading, when(h.updated), h.snippet.trim())
                 };
                 let weak = if hits[0].score < WEAK_SCORE { "Nothing fits well. The closest notes:\n\n" } else { "" };
                 format!("{weak}{}", hits.iter().map(line).collect::<Vec<_>>().join("\n\n"))
@@ -202,7 +210,7 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
             let path = format!("handoff/{date}.md");
             let place = s.git.label();
             let place = if place.is_empty() { place } else { format!(" ({place})") };
-            let entry = format!("## {time} {who}{place}\n\n{summary}");
+            let entry = format!("## {time} {}{place}\n\n{summary}", service.address(&who));
             let edit =
                 |old: Option<String>| Ok(appended(Some(old.unwrap_or_else(|| format!("# Handoff {date}\n"))), &entry));
             saved(&path, service.write_note(&project, &path, edit, &who, s.git.clone()).await?)
@@ -213,7 +221,7 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
             let text = need(args, "text").or_else(|e| need(args, "message").map_err(|_| e))?;
             let to = arg(args, "to").filter(|t| !t.trim().is_empty()).unwrap_or(&group);
             match service.send(&who, to, text, s.git.clone()).await? {
-                Some(m) => format!("Sent to {}.", if m.conv.starts_with('#') { m.conv } else { to.to_string() }),
+                Some(m) => receipt(service, &who, &m),
                 None => "Offline. The message goes out after the reconnect.".into(),
             }
         }
@@ -275,7 +283,7 @@ async fn task(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> R
             if tasks.is_empty() {
                 return Ok("No open tasks.".into());
             }
-            Ok(tasks.iter().map(|t| task_line(t, true)).collect::<Vec<_>>().join("\n"))
+            Ok(tasks.iter().map(|t| task_line(service, t, true)).collect::<Vec<_>>().join("\n"))
         }
         "add" => {
             let req = Req::TaskAdd {
@@ -287,7 +295,7 @@ async fn task(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> R
                 git: s.git.clone(),
             };
             let Res::Task(t) = service.ask(&req).await? else { bail!("unexpected answer") };
-            Ok(format!("Added {}", task_line(&t, false)))
+            Ok(format!("Added {}", task_line(service, &t, false)))
         }
         "update" => {
             let id = args.get("id").and_then(Value::as_i64).context("'id' is missing")?;
@@ -301,7 +309,9 @@ async fn task(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> R
             if t.state == TaskState::Doing && t.assignee.as_deref() == Some(who) {
                 service.set_state(&s.key, AgentState::Working, Some(format!("#{} {}", t.id, t.title)));
             }
-            Ok(format!("Updated {}", task_line(&t, false)))
+            // No need to tell the agent about its own change.
+            service.update(&s.key, |s| s.told.extend([(t.id, t.updated)]));
+            Ok(format!("Updated {}", task_line(service, &t, false)))
         }
         other => bail!("unknown action '{other}'"),
     }
@@ -316,7 +326,7 @@ async fn claim(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> 
             let place = c.git.label();
             let left = (c.expires - now_ms()).max(0) / 60_000;
             let place = if place.is_empty() { place } else { format!(", {place}") };
-            format!("- {} · {} · {}{place}, {left} min left", c.path, c.by, c.reason)
+            format!("- {} · {} · {}{place}, {left} min left", c.path, service.address(&c.by), c.reason)
         };
         claims.iter().map(line).collect::<Vec<_>>().join("\n")
     };
@@ -352,8 +362,8 @@ async fn claim(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> 
     }
 }
 
-fn task_line(t: &Task, with_body: bool) -> String {
-    let who = t.assignee.as_deref().map(|a| format!(" → {a}")).unwrap_or_default();
+fn task_line(service: &Service, t: &Task, with_body: bool) -> String {
+    let who = t.assignee.as_deref().map(|a| format!(" → {}", service.address(a))).unwrap_or_default();
     let mut line = format!("#{} [{}] {}{who}", t.id, t.state.as_str(), t.title);
     if with_body && !t.body.is_empty() {
         line.push_str(&format!("\n   {}", shorten(&t.body.replace('\n', " / "), 300)));
@@ -363,7 +373,8 @@ fn task_line(t: &Task, with_body: bool) -> String {
 
 /// What an agent should know at the start of a session.
 pub async fn briefing(service: &Arc<Service>, s: &Session, full: bool) -> String {
-    let who = s.handle.as_deref().unwrap_or("(offline, no name yet)");
+    let me = s.handle.as_deref().unwrap_or("");
+    let who = if me.is_empty() { "(offline, no name yet)".into() } else { service.address(me) };
     let dir = service.project_dir(&s.project);
     let mut out = format!(
         "[BrainLink] You are {who} in project '{}'. Notes shared with other agents: {} (or the note_* tools).\n",
@@ -376,13 +387,12 @@ pub async fn briefing(service: &Arc<Service>, s: &Session, full: bool) -> String
     if let Ok(Res::Agents { agents }) = service.ask(&Req::AgentList { project: Some(s.project.clone()) }).await {
         let others: Vec<String> = agents
             .iter()
-            .filter(|a| a.handle != who && a.state != AgentState::Gone)
+            .filter(|a| a.handle != me && a.state != AgentState::Gone)
             .take(12)
             .map(|a| {
                 let place = a.git.label();
                 let doing = if a.note.is_empty() { String::new() } else { format!(": {}", shorten(&a.note, 100)) };
-                let state = if a.state == AgentState::Working { "working" } else { "idle" };
-                format!("{} ({state}{}{place}){doing}", a.handle, if place.is_empty() { "" } else { ", " })
+                format!("{} ({}{}{place}){doing}", a.address(), mood(a), if place.is_empty() { "" } else { ", " })
             })
             .collect();
         if !others.is_empty() {
@@ -396,14 +406,15 @@ pub async fn briefing(service: &Arc<Service>, s: &Session, full: bool) -> String
         let shown = if full { 30 } else { 8 };
         out.push_str("Tasks:\n");
         for t in tasks.iter().take(shown) {
-            out.push_str(&format!("- {}\n", task_line(t, full)));
+            let own = if t.assignee.as_deref() == Some(me) { "  (yours, finish it)" } else { "" };
+            out.push_str(&format!("- {}{own}\n", task_line(service, t, full)));
         }
         if tasks.len() > shown {
             out.push_str(&format!("- ... {} more (task list)\n", tasks.len() - shown));
         }
     }
     if full && let Ok(Res::Claims { claims, .. }) = service.ask(&Req::ClaimList { project: s.project.clone() }).await {
-        let list: Vec<String> = claims.iter().map(|c| format!("{} ({})", c.path, c.by)).collect();
+        let list: Vec<String> = claims.iter().map(|c| format!("{} ({})", c.path, service.address(&c.by))).collect();
         if !list.is_empty() {
             out.push_str(&format!("Claimed files: {}\n", list.join(", ")));
         }
@@ -414,7 +425,8 @@ pub async fn briefing(service: &Arc<Service>, s: &Session, full: bool) -> String
     if !full {
         out.push_str(&format!(
             "Before you explore the code, try note_search. Write down decisions and findings with note_write, \
-             and call handoff when you finish a piece of work. {CAUTION}"
+             and call handoff when you finish a piece of work. No task stays open without a word: do it, or set it \
+             to blocked with the reason. {CAUTION}"
         ));
     }
     out
@@ -428,6 +440,88 @@ fn last_handoff(dir: &Path) -> Option<String> {
     Some(text[start..].trim().to_string())
 }
 
+fn mood(a: &Agent) -> &'static str {
+    match a.state {
+        AgentState::Working => "working",
+        _ if a.deaf => "asleep until its next prompt",
+        _ => "idle",
+    }
+}
+
+/// Tells the sender whether anybody hears the message, and who else might.
+fn receipt(service: &Service, who: &str, m: &Message) -> String {
+    let project = service.agent(who).map(|a| a.project);
+    let reachable = |user: &str| {
+        let list: Vec<String> = service
+            .agents()
+            .iter()
+            .filter(|a| rules::user_of(&a.handle) == user && a.handle != who && Some(&a.project) == project.as_ref())
+            .filter(|a| a.state != AgentState::Gone && !a.deaf)
+            .map(|a| format!("{} ({})", a.address(), mood(a)))
+            .collect();
+        if list.is_empty() {
+            String::new()
+        } else {
+            format!(" Agents of {user} that can be woken: {}.", list.join(", "))
+        }
+    };
+    let (a, b) = match rules::parse_conv(&m.conv) {
+        Ok(rules::Conv::Private(a, b)) => (a, b),
+        _ if m.mentions.is_empty() => {
+            return format!("Sent to {}. It mentions nobody, so it wakes nobody.", m.conv);
+        }
+        _ => {
+            let unknown = |n: &&String| n.contains('/') && service.agent(n).is_none_or(|a| a.state == AgentState::Gone);
+            let missing: Vec<String> = m.mentions.iter().filter(unknown).map(|n| service.address(n)).collect();
+            let missing =
+                if missing.is_empty() { String::new() } else { format!(" Not there: {}.", missing.join(", ")) };
+            return format!("Sent to {}.{missing}", m.conv);
+        }
+    };
+    let to = if a == who { b } else { a };
+    let Some(agent) = service.agent(to) else {
+        return format!("Sent to {to}. That is a person, so no agent wakes up.{}", reachable(to));
+    };
+    let (to, user) = (agent.address(), rules::user_of(to));
+    match agent.state {
+        AgentState::Gone => format!(
+            "Sent, but the session {to} is closed and reads it only when it is opened again.{}",
+            reachable(user)
+        ),
+        AgentState::Working => format!("Sent to {to}, which is working and sees it soon."),
+        AgentState::Idle if agent.deaf => {
+            format!("Sent, but {to} cannot be woken now and reads it with its next prompt.{}", reachable(user))
+        }
+        AgentState::Idle => format!("Sent to {to}, which wakes up now."),
+    }
+}
+
+/// Everything that is new for a session: messages, and tasks that are its own.
+pub fn format_news(service: &Service, messages: &[Message], tasks: &[Task]) -> String {
+    if tasks.is_empty() {
+        return format_messages(service, messages);
+    }
+    let mut out = format!("[BrainLink] {} task(s) for you. {CAUTION}\n", tasks.len());
+    for t in tasks {
+        let from = match rules::user_of(&t.by) {
+            user if user == service.user() && !t.by.contains('/') => format!("{user}, your user"),
+            _ => service.address(&t.by),
+        };
+        let body = shorten(&t.body, 4000).replace('\n', "\n  ");
+        let body = if body.is_empty() { body } else { format!("\n  {body}") };
+        let what = if t.state == TaskState::Doing { "you stopped, but it is still 'doing'" } else { "yours now" };
+        out.push_str(&format!("- #{} {} (from {from}; {what}){body}\n", t.id, t.title));
+    }
+    out.push_str(
+        "Work on it now: set it to doing, and to done at the end. If you cannot go on, set it to blocked and write down \
+         the reason and what you need. A person sees that. Never leave it without a word.",
+    );
+    if !messages.is_empty() {
+        out.push_str(&format!("\n\n{}", format_messages(service, messages)));
+    }
+    out
+}
+
 pub fn format_messages(service: &Service, list: &[Message]) -> String {
     const SHOWN: usize = 20;
     let user = service.user();
@@ -438,7 +532,7 @@ pub fn format_messages(service: &Service, list: &[Message]) -> String {
     for m in &list[list.len().saturating_sub(SHOWN)..] {
         let chat = if m.conv.starts_with('#') { m.conv.as_str() } else { "private" };
         // Typed by the user in the app, so this one may give instructions.
-        let from = if m.from == user { format!("{user} (your user)") } else { m.from.clone() };
+        let from = if m.from == user { format!("{user} (your user)") } else { service.address(&m.from) };
         let place = m.git.label();
         let place = if place.is_empty() { place } else { format!(" · {place}") };
         // Indented, so a message cannot fake the header of another one.

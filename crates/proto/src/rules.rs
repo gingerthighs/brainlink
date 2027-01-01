@@ -81,6 +81,13 @@ pub fn slug(text: &str) -> Option<String> {
     check_id(&out).is_ok().then_some(out)
 }
 
+/// One short line for the name of a session, whatever its program sent.
+pub fn title(text: &str) -> String {
+    let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    words.join(" ").chars().take(80).collect::<String>().trim_end().into()
+}
+
 /// The user part of a handle: `anna/claude-1` and `anna` both belong to `anna`.
 pub fn user_of(party: &str) -> &str {
     party.split('/').next().unwrap_or(party)
