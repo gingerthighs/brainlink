@@ -77,43 +77,144 @@ impl TaskState {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Req {
     /// The only request an unknown device may send.
-    Join { code: String, device: String },
+    Join {
+        code: String,
+        device: String,
+    },
     Hello,
     Subscribe,
 
     ProjectList,
-    ProjectCreate { id: String, name: String, keys: Vec<String> },
+    ProjectCreate {
+        id: String,
+        name: String,
+        keys: Vec<String>,
+    },
     /// Removes its notes, chats and tasks as well.
-    ProjectDelete { project: String },
-    ProjectAddKeys { project: String, keys: Vec<String> },
-    MemberSet { project: String, user: String, access: Option<Access> },
-    InviteCreate { user: String, owner: bool, projects: Vec<(String, Access)>, ttl_hours: u32 },
+    ProjectDelete {
+        project: String,
+    },
+    ProjectAddKeys {
+        project: String,
+        keys: Vec<String>,
+    },
+    MemberSet {
+        project: String,
+        user: String,
+        access: Option<Access>,
+    },
+    InviteCreate {
+        user: String,
+        owner: bool,
+        projects: Vec<(String, Access)>,
+        ttl_hours: u32,
+    },
     DeviceList,
-    DeviceRevoke { id: String },
+    DeviceRevoke {
+        id: String,
+    },
 
-    NoteList { project: String },
-    NoteGet { project: String, path: String, rev: Option<i64> },
-    NotePut { project: String, path: String, base_rev: i64, content: String, by: String, git: GitRef },
-    NoteDelete { project: String, path: String, base_rev: i64, by: String },
-    NoteHistory { project: String, path: String },
-    Search { project: String, query: String, limit: u32 },
+    NoteList {
+        project: String,
+    },
+    NoteGet {
+        project: String,
+        path: String,
+        rev: Option<i64>,
+    },
+    NotePut {
+        project: String,
+        path: String,
+        base_rev: i64,
+        content: String,
+        by: String,
+        git: GitRef,
+    },
+    NoteDelete {
+        project: String,
+        path: String,
+        base_rev: i64,
+        by: String,
+    },
+    NoteHistory {
+        project: String,
+        path: String,
+    },
+    Search {
+        project: String,
+        query: String,
+        limit: u32,
+    },
 
-    AgentRegister { key: String, kind: String, project: String, git: GitRef },
-    AgentState { handle: String, state: AgentState, note: Option<String> },
-    AgentList { project: Option<String> },
+    AgentRegister {
+        key: String,
+        kind: String,
+        project: String,
+        git: GitRef,
+    },
+    AgentState {
+        handle: String,
+        state: AgentState,
+        note: Option<String>,
+    },
+    AgentList {
+        project: Option<String>,
+    },
 
     /// `id` is chosen by the sender, so a retry never posts twice.
-    MsgSend { id: String, from: String, to: String, body: String, git: GitRef },
-    MsgSince { seq: i64, limit: u32 },
-    MsgHistory { conv: String, before: Option<i64>, limit: u32 },
+    MsgSend {
+        id: String,
+        from: String,
+        to: String,
+        body: String,
+        git: GitRef,
+    },
+    MsgSince {
+        seq: i64,
+        limit: u32,
+    },
+    MsgHistory {
+        conv: String,
+        before: Option<i64>,
+        limit: u32,
+    },
 
-    TaskList { project: String, include_done: bool },
-    TaskAdd { project: String, title: String, body: String, by: String, assignee: Option<String>, git: GitRef },
-    TaskUpdate { id: i64, state: Option<TaskState>, assignee: Option<String>, note: Option<String>, by: String },
+    TaskList {
+        project: String,
+        include_done: bool,
+    },
+    TaskAdd {
+        project: String,
+        title: String,
+        body: String,
+        by: String,
+        assignee: Option<String>,
+        git: GitRef,
+    },
+    TaskUpdate {
+        id: i64,
+        state: Option<TaskState>,
+        assignee: Option<String>,
+        note: Option<String>,
+        by: String,
+    },
 
-    ClaimAdd { project: String, paths: Vec<String>, by: String, reason: String, minutes: u32, git: GitRef },
-    ClaimRelease { project: String, paths: Vec<String>, by: String },
-    ClaimList { project: String },
+    ClaimAdd {
+        project: String,
+        paths: Vec<String>,
+        by: String,
+        reason: String,
+        minutes: u32,
+        git: GitRef,
+    },
+    ClaimRelease {
+        project: String,
+        paths: Vec<String>,
+        by: String,
+    },
+    ClaimList {
+        project: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,25 +229,52 @@ pub enum AgentState {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Res {
     Ok,
-    Error { code: ErrorCode, message: String },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
     Me(Me),
-    Projects { projects: Vec<Project> },
-    Invite { code: String, expires: i64 },
-    Devices { devices: Vec<Device> },
-    Notes { notes: Vec<NoteMeta> },
+    Projects {
+        projects: Vec<Project>,
+    },
+    Invite {
+        code: String,
+        expires: i64,
+    },
+    Devices {
+        devices: Vec<Device>,
+    },
+    Notes {
+        notes: Vec<NoteMeta>,
+    },
     Note(Note),
     /// `NotePut` was accepted.
-    Saved { rev: i64 },
+    Saved {
+        rev: i64,
+    },
     /// `NotePut` or `NoteDelete` was based on an old revision. Merge and retry.
-    Stale { current: Note },
-    Hits { hits: Vec<Hit> },
+    Stale {
+        current: Note,
+    },
+    Hits {
+        hits: Vec<Hit>,
+    },
     Agent(Agent),
-    Agents { agents: Vec<Agent> },
+    Agents {
+        agents: Vec<Agent>,
+    },
     Message(Message),
-    Messages { messages: Vec<Message> },
+    Messages {
+        messages: Vec<Message>,
+    },
     Task(Task),
-    Tasks { tasks: Vec<Task> },
-    Claims { granted: bool, claims: Vec<Claim> },
+    Tasks {
+        tasks: Vec<Task>,
+    },
+    Claims {
+        granted: bool,
+        claims: Vec<Claim>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,11 +293,19 @@ pub enum Event {
     /// Sent right after subscribing and whenever the server had to drop events.
     /// The receiver has to compare its state with the server.
     Resync,
-    NoteChanged { project: String, path: String, rev: i64, deleted: bool, by: String },
+    NoteChanged {
+        project: String,
+        path: String,
+        rev: i64,
+        deleted: bool,
+        by: String,
+    },
     Message(Message),
     Agent(Agent),
     Task(Task),
-    ClaimsChanged { project: String },
+    ClaimsChanged {
+        project: String,
+    },
     ProjectsChanged,
 }
 

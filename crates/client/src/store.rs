@@ -80,9 +80,7 @@ impl Store {
     pub fn bases(&self, project: &str) -> Result<Vec<(String, i64, bool, (i64, i64))>> {
         let mut stmt =
             self.conn.prepare_cached("SELECT path, rev, deleted, mtime, size FROM notes WHERE project = ?1")?;
-        let rows = stmt.query_map([project], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, (r.get(3)?, r.get(4)?)))
-        })?;
+        let rows = stmt.query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, (r.get(3)?, r.get(4)?))))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -93,7 +91,14 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?
             .execute(params![
-                project, path, base.rev, base.hash, base.deleted, base.content, base.stamp.0, base.stamp.1
+                project,
+                path,
+                base.rev,
+                base.hash,
+                base.deleted,
+                base.content,
+                base.stamp.0,
+                base.stamp.1
             ])?;
         Ok(())
     }
@@ -144,14 +149,16 @@ impl Store {
     }
 
     pub fn chats(&self) -> Result<Vec<Message>> {
-        let sql = "SELECT data FROM messages WHERE seq IN (SELECT max(seq) FROM messages GROUP BY conv) ORDER BY seq DESC";
+        let sql =
+            "SELECT data FROM messages WHERE seq IN (SELECT max(seq) FROM messages GROUP BY conv) ORDER BY seq DESC";
         let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
     }
 
     pub fn history(&self, conv: &str, limit: u32) -> Result<Vec<Message>> {
-        let sql = "SELECT data FROM (SELECT seq, data FROM messages WHERE conv = ?1 ORDER BY seq DESC LIMIT ?2) ORDER BY seq";
+        let sql =
+            "SELECT data FROM (SELECT seq, data FROM messages WHERE conv = ?1 ORDER BY seq DESC LIMIT ?2) ORDER BY seq";
         let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt.query_map(params![conv, limit], |r| r.get::<_, String>(0))?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()

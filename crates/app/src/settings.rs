@@ -88,9 +88,10 @@ impl Settings {
         ui.vertical_centered(|ui| {
             ui.set_max_width(460.0);
             ui.label(RichText::new("Willkommen bei BrainLink").heading());
-            ui.label(weak("Füge deine Einladung ein. Sie beginnt mit „brain1“."));
+            let label = ui.label(weak("Füge deine Einladung ein. Sie beginnt mit „brain1“."));
             ui.add_space(8.0);
-            ui.add(TextEdit::multiline(&mut self.join_code).desired_rows(4).desired_width(f32::INFINITY));
+            ui.add(TextEdit::multiline(&mut self.join_code).desired_rows(4).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
             ui.add(TextEdit::singleline(device).hint_text("Name dieses PCs").desired_width(f32::INFINITY));
             let ready = self.join_code.trim().starts_with("brain1");
             let clicked = ui.add_enabled_ui(ready, |ui| primary(ui, "Verbinden").clicked()).inner;

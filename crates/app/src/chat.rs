@@ -97,13 +97,16 @@ impl Chat {
                 chosen = Some(conv.clone());
             }
             if i + 1 == split {
-                let hint = TextEdit::singleline(&mut self.topic).hint_text("+ neues Thema").desired_width(f32::INFINITY);
+                let hint =
+                    TextEdit::singleline(&mut self.topic).hint_text("+ neues Thema").desired_width(f32::INFINITY);
                 let response = ui.add(hint);
-                if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-                    && let Some(id) = rules::slug(&self.topic) {
-                        chosen = Some(format!("{topic}{id}"));
-                        self.topic.clear();
-                    }
+                if response.lost_focus()
+                    && ui.input(|i| i.key_pressed(Key::Enter))
+                    && let Some(id) = rules::slug(&self.topic)
+                {
+                    chosen = Some(format!("{topic}{id}"));
+                    self.topic.clear();
+                }
             }
         }
         if let Some(conv) = chosen {
@@ -139,7 +142,8 @@ impl Chat {
     fn composer(&mut self, ui: &mut Ui, link: &Link, user: &str, agents: &[Agent]) {
         let id = ui.scope_id().with("draft");
         // Enter sends, Shift+Enter starts a new line.
-        let enter = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+        let enter =
+            ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
         let mut send = enter;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
@@ -156,7 +160,8 @@ impl Chat {
         let word = self.draft.rsplit(char::is_whitespace).next().unwrap_or("");
         if let Some(start) = word.strip_prefix('@').filter(|_| self.conv.starts_with('#')) {
             let online = agents.iter().filter(|a| a.state != AgentState::Gone).map(|a| a.handle.as_str());
-            let fits: Vec<&str> = online.chain(["all"]).filter(|h| h.starts_with(start) && *h != start).take(6).collect();
+            let fits: Vec<&str> =
+                online.chain(["all"]).filter(|h| h.starts_with(start) && *h != start).take(6).collect();
             let keep = self.draft.len() - start.len();
             let mut picked = None;
             ui.horizontal_wrapped(|ui| {

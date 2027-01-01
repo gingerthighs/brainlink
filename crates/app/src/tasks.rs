@@ -61,7 +61,9 @@ impl Tasks {
                             }
                             let who = task.assignee.as_deref().unwrap_or("niemand");
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(who).small().color(task.assignee.as_deref().map_or(WEAK, color_of)));
+                                ui.label(
+                                    RichText::new(who).small().color(task.assignee.as_deref().map_or(WEAK, color_of)),
+                                );
                                 ui.label(small(clock(task.updated)));
                             });
                             if open {
@@ -82,9 +84,8 @@ impl Tasks {
 }
 
 fn details(ui: &mut Ui, task: &Task, note: &mut String, agents: &[Agent], user: &str, change: &mut Option<Req>) {
-    let update = |state, assignee, note| {
-        Some(Req::TaskUpdate { id: task.id, state, assignee, note, by: user.to_string() })
-    };
+    let update =
+        |state, assignee, note| Some(Req::TaskUpdate { id: task.id, state, assignee, note, by: user.to_string() });
     if !task.body.is_empty() {
         ui.add(egui::Label::new(weak(&task.body)).wrap());
     }
@@ -107,7 +108,9 @@ fn details(ui: &mut Ui, task: &Task, note: &mut String, agents: &[Agent], user: 
             for a in agents.iter().filter(|a| a.project == task.project && a.state != AgentState::Gone) {
                 ui.selectable_value(&mut chosen, a.handle.clone(), &a.handle);
             }
-        });
+        })
+        .response
+        .on_hover_text("Zuständig");
     if chosen != current {
         *change = update(None, Some(chosen), None);
     }

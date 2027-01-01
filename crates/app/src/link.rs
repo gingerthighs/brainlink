@@ -59,14 +59,15 @@ impl Link {
         std::thread::spawn(move || {
             loop {
                 if let Ok(mut client) = Client::connect()
-                    && client.send(&LocalReq::Watch).is_ok() {
-                        while let Ok(res) = client.recv() {
-                            if out.send((For::Live, res)).is_err() {
-                                return;
-                            }
-                            window.request_repaint();
+                    && client.send(&LocalReq::Watch).is_ok()
+                {
+                    while let Ok(res) = client.recv() {
+                        if out.send((For::Live, res)).is_err() {
+                            return;
                         }
+                        window.request_repaint();
                     }
+                }
                 std::thread::sleep(Duration::from_secs(1));
             }
         });

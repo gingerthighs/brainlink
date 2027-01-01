@@ -19,8 +19,7 @@ const PATTERNS: &[(&str, &str)] = &[
     ("password in a URL", r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s:@]{4,}@"),
 ];
 
-const ASSIGNMENT: &str =
-    r#"(?i)\b(?:password|passwd|passwort|secret|api[_-]?key|access[_-]?token|auth[_-]?token)["'`]?\s*[:=]\s*["'`]?([^\s"'`]{8,})"#;
+const ASSIGNMENT: &str = r#"(?i)\b(?:password|passwd|passwort|secret|api[_-]?key|access[_-]?token|auth[_-]?token)["'`]?\s*[:=]\s*["'`]?([^\s"'`]{8,})"#;
 
 /// Names the first credential found, with its line number.
 pub fn find(text: &str) -> Option<String> {
@@ -45,7 +44,8 @@ pub fn find(text: &str) -> Option<String> {
 /// `password: process.env.DB_PASSWORD` and `password: <your password>` are
 /// fine to share. Real values mix letters and digits.
 fn looks_random(value: &str) -> bool {
-    let placeholder = value.starts_with(['<', '$', '{', '%', '*']) || ["...", "(", "env."].iter().any(|p| value.contains(p));
+    let placeholder =
+        value.starts_with(['<', '$', '{', '%', '*']) || ["...", "(", "env."].iter().any(|p| value.contains(p));
     !placeholder && value.chars().any(|c| c.is_ascii_digit()) && value.chars().any(|c| c.is_alphabetic())
 }
 

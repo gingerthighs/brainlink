@@ -209,14 +209,14 @@ impl App {
         let projects = self.status.as_ref().map(|s| s.projects.clone()).unwrap_or_default();
         let before = self.project.clone();
         if !projects.is_empty() {
-            egui::ComboBox::from_id_salt("project").selected_text(&self.project).width(ui.available_width()).show_ui(
-                ui,
-                |ui| {
-                    for p in &projects {
-                        ui.selectable_value(&mut self.project, p.id.clone(), &p.id);
-                    }
-                },
-            );
+            let choice =
+                egui::ComboBox::from_id_salt("project").selected_text(&self.project).width(ui.available_width());
+            let choice = choice.show_ui(ui, |ui| {
+                for p in &projects {
+                    ui.selectable_value(&mut self.project, p.id.clone(), &p.id);
+                }
+            });
+            choice.response.on_hover_text("Projekt");
         }
         if before != self.project {
             self.notes = Default::default();
@@ -281,10 +281,11 @@ impl App {
             }
         });
         if let Some(handle) = write_to
-            && let Ok(conv) = rules::conv_for(&self.user(), &handle) {
-                self.view = View::Chat;
-                self.chat.open(&self.link, conv);
-            }
+            && let Ok(conv) = rules::conv_for(&self.user(), &handle)
+        {
+            self.view = View::Chat;
+            self.chat.open(&self.link, conv);
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let Some(s) = &self.status else { return };
             ui.add_space(4.0);
@@ -343,7 +344,11 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let user = self.user();
             if self.project.is_empty() && self.view != View::Settings {
-                hint(ui, "Noch kein Projekt", "Unter „Einstellungen“ anlegen, oder im Projektordner: brainlink link NAME --new");
+                hint(
+                    ui,
+                    "Noch kein Projekt",
+                    "Unter „Einstellungen“ anlegen, oder im Projektordner: brainlink link NAME --new",
+                );
                 return;
             }
             match self.view {

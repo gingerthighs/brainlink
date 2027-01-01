@@ -31,9 +31,8 @@ fn check_segment(seg: &str) -> Result<(), &'static str> {
     }
     let stem = seg.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let numbered = |p: &str| {
-        stem.strip_prefix(p).is_some_and(|r| {
-            matches!(r, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
-        })
+        stem.strip_prefix(p)
+            .is_some_and(|r| matches!(r, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
     };
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$")
         || numbered("COM")
@@ -103,7 +102,9 @@ pub fn check_party(party: &str) -> Result<(), &'static str> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Conv<'a> {
     /// Group chat of a project, with an optional topic.
-    Group { project: &'a str },
+    Group {
+        project: &'a str,
+    },
     Private(&'a str, &'a str),
 }
 
@@ -247,8 +248,24 @@ mod tests {
     #[test]
     fn rejects_unsafe_paths() {
         for bad in [
-            "", "../x.md", "a/../b.md", "/etc/x.md", "C:/x.md", "a\\b.md", ".git/x.md", "a//b.md", "con.md",
-            "x/COM1.md", "NUL .md", "a./b.md", "a /b.md", "x.txt", "x.exe", "a\0.md", "x.md:evil.md", "a/b.md/",
+            "",
+            "../x.md",
+            "a/../b.md",
+            "/etc/x.md",
+            "C:/x.md",
+            "a\\b.md",
+            ".git/x.md",
+            "a//b.md",
+            "con.md",
+            "x/COM1.md",
+            "NUL .md",
+            "a./b.md",
+            "a /b.md",
+            "x.txt",
+            "x.exe",
+            "a\0.md",
+            "x.md:evil.md",
+            "a/b.md/",
         ] {
             assert!(check_path(bad).is_err(), "{bad:?} must be rejected");
         }

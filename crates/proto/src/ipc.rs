@@ -33,31 +33,64 @@ pub struct Caller {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum LocalReq {
     Status,
-    Join { code: String, device: String },
+    Join {
+        code: String,
+        device: String,
+    },
     /// Sends a request to the server as the signed-in user.
-    Remote { req: Req },
+    Remote {
+        req: Req,
+    },
     /// The newest message of every chat known on this PC.
     Chats,
     /// Messages of one chat from the local copy, oldest first.
-    History { conv: String, limit: u32 },
+    History {
+        conv: String,
+        limit: u32,
+    },
     /// Keeps the connection open and streams [`LocalRes::Event`].
     Watch,
-    SessionStart { caller: Caller },
-    SessionEnd { caller: Caller },
+    SessionStart {
+        caller: Caller,
+    },
+    SessionEnd {
+        caller: Caller,
+    },
     /// Sent by the MCP bridge. When this connection ends, the agent is gone.
-    Attach { caller: Caller },
+    Attach {
+        caller: Caller,
+    },
     /// New messages for the session. `human` marks a prompt typed by the user.
-    Poll { caller: Caller, human: bool },
+    Poll {
+        caller: Caller,
+        human: bool,
+    },
     /// The agent was woken by us, not by its user.
-    Woken { caller: Caller },
+    Woken {
+        caller: Caller,
+    },
     /// Blocks until a message should wake the session.
-    Wait { caller: Caller, seconds: u64 },
+    Wait {
+        caller: Caller,
+        seconds: u64,
+    },
     /// Warns if somebody else has claimed one of the files.
-    BeforeEdit { caller: Caller, files: Vec<String> },
-    Tool { caller: Caller, name: String, args: serde_json::Value },
+    BeforeEdit {
+        caller: Caller,
+        files: Vec<String>,
+    },
+    Tool {
+        caller: Caller,
+        name: String,
+        args: serde_json::Value,
+    },
     /// Tool definitions, for agents that are connected by a plugin.
     Tools,
-    Link { cwd: String, project: String, create: bool },
+    Link {
+        cwd: String,
+        project: String,
+        create: bool,
+    },
     Shutdown,
 }
 
@@ -65,15 +98,29 @@ pub enum LocalReq {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LocalRes {
     Ok,
-    Error { message: String },
+    Error {
+        message: String,
+    },
     Status(Status),
-    Remote { res: Res },
-    Event { event: Event },
-    Link { connected: bool },
+    Remote {
+        res: Res,
+    },
+    Event {
+        event: Event,
+    },
+    Link {
+        connected: bool,
+    },
     /// Text for the agent. Empty means: nothing to say.
-    Text { text: String },
-    Tools { tools: serde_json::Value },
-    Messages { messages: Vec<Message> },
+    Text {
+        text: String,
+    },
+    Tools {
+        tools: serde_json::Value,
+    },
+    Messages {
+        messages: Vec<Message>,
+    },
     /// `Wait` ended without a message.
     Nothing,
 }

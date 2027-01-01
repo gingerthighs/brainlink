@@ -148,7 +148,10 @@ fn opencode(dir: &Path, exe: &Path, remove: bool) -> Result<()> {
 }
 
 fn object<'a>(root: &'a mut Map<String, Value>, key: &str) -> Result<&'a mut Map<String, Value>> {
-    root.entry(key).or_insert_with(|| json!({})).as_object_mut().with_context(|| format!("'{key}' has an unknown format"))
+    root.entry(key)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .with_context(|| format!("'{key}' has an unknown format"))
 }
 
 /// Replaces our own hooks and keeps everybody else's.
@@ -187,7 +190,8 @@ fn edit_json(file: &Path, change: impl FnOnce(&mut Map<String, Value>) -> Result
     let mut root: Map<String, Value> = if old.trim().is_empty() {
         Map::new()
     } else {
-        serde_json::from_str(&old).with_context(|| format!("{} is not valid JSON, nothing was changed", file.display()))?
+        serde_json::from_str(&old)
+            .with_context(|| format!("{} is not valid JSON, nothing was changed", file.display()))?
     };
     change(&mut root).with_context(|| file.display().to_string())?;
     if root.is_empty() && !backup(file).exists() {
@@ -227,7 +231,8 @@ mod tests {
 
     #[test]
     fn hooks_are_added_once_and_removed_cleanly() {
-        let start = json!({"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify.sh"}]}]}});
+        let start =
+            json!({"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify.sh"}]}]}});
         let mut root = start.as_object().unwrap().clone();
         let cmd = command(Path::new("C:/My Apps/brainlink.exe"), "hook claude wait");
         let ours = json!({"Stop": [{"hooks": [{"command": cmd}]}], "SessionStart": [{"hooks": [{"command": cmd}]}]});

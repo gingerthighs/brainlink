@@ -156,7 +156,9 @@ mod tests {
 
     #[test]
     fn same_meaning_is_closer_than_same_language() {
-        assert!(alike("database backup", "Sicherung der Datenbank") > alike("database backup", "blue sky in summer") + 0.3);
+        assert!(
+            alike("database backup", "Sicherung der Datenbank") > alike("database backup", "blue sky in summer") + 0.3
+        );
         assert!(alike("Passwort vergessen", "forgotten password") > 0.5);
         assert!(alike("abc", "abc") > 0.999);
     }

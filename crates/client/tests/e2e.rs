@@ -74,7 +74,8 @@ impl Server {
     fn http(&self, head: &str, body: &str) -> (u16, String) {
         use std::io::{Read, Write};
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        write!(stream, "{head}\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        write!(stream, "{head}\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+            .unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
         (answer.split(' ').nth(1).unwrap().parse().unwrap(), answer)
@@ -317,7 +318,8 @@ fn the_web_page_manages_the_server() {
         assert!(server.api(token, bad).0 >= 400);
     }
 
-    let invite = json!({"op": "invite_create", "user": "eve", "owner": false, "projects": [["app", "read"]], "ttl_hours": 1});
+    let invite =
+        json!({"op": "invite_create", "user": "eve", "owner": false, "projects": [["app", "read"]], "ttl_hours": 1});
     let code = server.api(token, invite).1["code"].as_str().unwrap().to_string();
     assert_eq!(server.api(token, json!({"op": "project_delete", "project": "app"})).0, 200);
     until("project is gone", || (!ben.vault.join("app").exists()).then_some(()));

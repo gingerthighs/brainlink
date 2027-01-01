@@ -26,48 +26,108 @@ pub fn definitions() -> Value {
         })
     };
     json!([
-        tool("brain_status", "Who you are in BrainLink, who else works on this project, open tasks, file claims, latest handoff.", json!({}), &[], true),
-        tool("note_search", "Search the shared project notes by meaning and keywords.", json!({
-            "query": text("What you want to know"),
-            "limit": {"type": "integer", "minimum": 1, "maximum": 20}
-        }), &["query"], true),
-        tool("note_read", "Read a shared note. Without a path: list all notes.", json!({
-            "path": text("For example decisions/auth.md")
-        }), &[], true),
-        tool("note_write", "Write a shared Markdown note: decisions, findings, how things work. Never store credentials.", json!({
-            "path": text("For example decisions/auth.md"),
-            "content": text("Markdown"),
-            "mode": {"type": "string", "enum": ["replace", "append"], "description": "Default: replace"}
-        }), &["path", "content"], false),
-        tool("handoff", "Record where you stopped, for the next agent: done, open, pitfalls. Call it before you finish a piece of work.", json!({
-            "summary": text("Short Markdown")
-        }), &["summary"], false),
-        tool("msg_send", "Send a chat message. Use '#project' for the group, '#project/topic' for a topic, 'user/agent' or 'user' for private chat. Mention @user/agent or @all in a group to wake agents.", json!({
-            "to": text("Recipient. Default: the group chat of this project"),
-            "text": text("Message")
-        }), &["text"], false),
-        tool("msg_inbox", "Read new messages. With wait_seconds: wait for an answer.", json!({
-            "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50},
-            "history_with": text("Instead show older messages of this chat: '#project' or 'user/agent'")
-        }), &[], false),
-        tool("task", "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set state 'doing' before you start.", json!({
-            "action": {"type": "string", "enum": ["list", "add", "update"]},
-            "id": {"type": "integer"},
-            "title": text("For add"),
-            "text": text("Description or progress note"),
-            "state": {"type": "string", "enum": ["open", "doing", "blocked", "done"]},
-            "assignee": text("user/agent or user, empty to clear")
-        }), &["action"], false),
-        tool("claim", "Reserve files before larger changes so others keep away. Files you edit are claimed automatically where hooks are installed.", json!({
-            "action": {"type": "string", "enum": ["add", "release", "list"]},
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "Relative to the repository. Folders and * are allowed. Release without paths: all yours"},
-            "reason": text("What you are doing"),
-            "minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "description": "Default 60"}
-        }), &["action"], false),
-        tool("project_link", "Connect this folder to a BrainLink project. Only when your user asks for it.", json!({
-            "project": text("Project name"),
-            "create": {"type": "boolean", "description": "Create it if it does not exist"}
-        }), &["project"], false),
+        tool(
+            "brain_status",
+            "Who you are in BrainLink, who else works on this project, open tasks, file claims, latest handoff.",
+            json!({}),
+            &[],
+            true
+        ),
+        tool(
+            "note_search",
+            "Search the shared project notes by meaning and keywords.",
+            json!({
+                "query": text("What you want to know"),
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20}
+            }),
+            &["query"],
+            true
+        ),
+        tool(
+            "note_read",
+            "Read a shared note. Without a path: list all notes.",
+            json!({
+                "path": text("For example decisions/auth.md")
+            }),
+            &[],
+            true
+        ),
+        tool(
+            "note_write",
+            "Write a shared Markdown note: decisions, findings, how things work. Never store credentials.",
+            json!({
+                "path": text("For example decisions/auth.md"),
+                "content": text("Markdown"),
+                "mode": {"type": "string", "enum": ["replace", "append"], "description": "Default: replace"}
+            }),
+            &["path", "content"],
+            false
+        ),
+        tool(
+            "handoff",
+            "Record where you stopped, for the next agent: done, open, pitfalls. Call it before you finish a piece of work.",
+            json!({
+                "summary": text("Short Markdown")
+            }),
+            &["summary"],
+            false
+        ),
+        tool(
+            "msg_send",
+            "Send a chat message. Use '#project' for the group, '#project/topic' for a topic, 'user/agent' or 'user' for private chat. Mention @user/agent or @all in a group to wake agents.",
+            json!({
+                "to": text("Recipient. Default: the group chat of this project"),
+                "text": text("Message")
+            }),
+            &["text"],
+            false
+        ),
+        tool(
+            "msg_inbox",
+            "Read new messages. With wait_seconds: wait for an answer.",
+            json!({
+                "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50},
+                "history_with": text("Instead show older messages of this chat: '#project' or 'user/agent'")
+            }),
+            &[],
+            false
+        ),
+        tool(
+            "task",
+            "Shared task board. add: title, text. update: id, state, assignee, text (appended as a note). Set state 'doing' before you start.",
+            json!({
+                "action": {"type": "string", "enum": ["list", "add", "update"]},
+                "id": {"type": "integer"},
+                "title": text("For add"),
+                "text": text("Description or progress note"),
+                "state": {"type": "string", "enum": ["open", "doing", "blocked", "done"]},
+                "assignee": text("user/agent or user, empty to clear")
+            }),
+            &["action"],
+            false
+        ),
+        tool(
+            "claim",
+            "Reserve files before larger changes so others keep away. Files you edit are claimed automatically where hooks are installed.",
+            json!({
+                "action": {"type": "string", "enum": ["add", "release", "list"]},
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Relative to the repository. Folders and * are allowed. Release without paths: all yours"},
+                "reason": text("What you are doing"),
+                "minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "description": "Default 60"}
+            }),
+            &["action"],
+            false
+        ),
+        tool(
+            "project_link",
+            "Connect this folder to a BrainLink project. Only when your user asks for it.",
+            json!({
+                "project": text("Project name"),
+                "create": {"type": "boolean", "description": "Create it if it does not exist"}
+            }),
+            &["project"],
+            false
+        ),
     ])
 }
 
@@ -90,7 +150,8 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
         return Ok(format!("This folder now belongs to project '{id}'."));
     }
     let Some(s) = service.open(caller).await? else {
-        let known: Vec<String> = service.me().map(|m| m.projects.into_iter().map(|p| p.id).collect()).unwrap_or_default();
+        let known: Vec<String> =
+            service.me().map(|m| m.projects.into_iter().map(|p| p.id).collect()).unwrap_or_default();
         bail!(
             "this folder is not linked to a BrainLink project (known: {}). Ask your user whether to call project_link.",
             if known.is_empty() { "none".into() } else { known.join(", ") }
@@ -142,9 +203,8 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
             let place = s.git.label();
             let place = if place.is_empty() { place } else { format!(" ({place})") };
             let entry = format!("## {time} {who}{place}\n\n{summary}");
-            let edit = |old: Option<String>| {
-                Ok(appended(Some(old.unwrap_or_else(|| format!("# Handoff {date}\n"))), &entry))
-            };
+            let edit =
+                |old: Option<String>| Ok(appended(Some(old.unwrap_or_else(|| format!("# Handoff {date}\n"))), &entry));
             saved(&path, service.write_note(&project, &path, edit, &who, s.git.clone()).await?)
         }
         "msg_send" => {
@@ -219,7 +279,12 @@ async fn task(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> R
         }
         "add" => {
             let req = Req::TaskAdd {
-                project, title: need(args, "title")?.into(), body: text, by: who.into(), assignee, git: s.git.clone(),
+                project,
+                title: need(args, "title")?.into(),
+                body: text,
+                by: who.into(),
+                assignee,
+                git: s.git.clone(),
             };
             let Res::Task(t) = service.ask(&req).await? else { bail!("unexpected answer") };
             Ok(format!("Added {}", task_line(&t, false)))
@@ -324,24 +389,25 @@ pub async fn briefing(service: &Arc<Service>, s: &Session, full: bool) -> String
             out.push_str(&format!("Online: {}\n", others.join("; ")));
         }
     }
-    if let Ok(Res::Tasks { tasks }) = service.ask(&Req::TaskList { project: s.project.clone(), include_done: false }).await
-        && !tasks.is_empty() {
-            let shown = if full { 30 } else { 8 };
-            out.push_str("Tasks:\n");
-            for t in tasks.iter().take(shown) {
-                out.push_str(&format!("- {}\n", task_line(t, full)));
-            }
-            if tasks.len() > shown {
-                out.push_str(&format!("- ... {} more (task list)\n", tasks.len() - shown));
-            }
+    if let Ok(Res::Tasks { tasks }) =
+        service.ask(&Req::TaskList { project: s.project.clone(), include_done: false }).await
+        && !tasks.is_empty()
+    {
+        let shown = if full { 30 } else { 8 };
+        out.push_str("Tasks:\n");
+        for t in tasks.iter().take(shown) {
+            out.push_str(&format!("- {}\n", task_line(t, full)));
         }
-    if full
-        && let Ok(Res::Claims { claims, .. }) = service.ask(&Req::ClaimList { project: s.project.clone() }).await {
-            let list: Vec<String> = claims.iter().map(|c| format!("{} ({})", c.path, c.by)).collect();
-            if !list.is_empty() {
-                out.push_str(&format!("Claimed files: {}\n", list.join(", ")));
-            }
+        if tasks.len() > shown {
+            out.push_str(&format!("- ... {} more (task list)\n", tasks.len() - shown));
         }
+    }
+    if full && let Ok(Res::Claims { claims, .. }) = service.ask(&Req::ClaimList { project: s.project.clone() }).await {
+        let list: Vec<String> = claims.iter().map(|c| format!("{} ({})", c.path, c.by)).collect();
+        if !list.is_empty() {
+            out.push_str(&format!("Claimed files: {}\n", list.join(", ")));
+        }
+    }
     if let Some(text) = last_handoff(&dir) {
         out.push_str(&format!("Latest handoff:\n{}\n", shorten(&text, if full { 4000 } else { 1200 })));
     }

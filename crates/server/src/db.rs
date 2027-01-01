@@ -379,9 +379,7 @@ impl Db {
         let key = path.to_lowercase();
         let mut meta = self
             .conn
-            .prepare_cached(
-                "SELECT path, rev, hash, deleted, updated, by FROM notes WHERE project = ?1 AND key = ?2",
-            )?
+            .prepare_cached("SELECT path, rev, hash, deleted, updated, by FROM notes WHERE project = ?1 AND key = ?2")?
             .query_row([project, &key], Self::meta)
             .optional()?
             .ok_or_else(|| Fail(ErrorCode::NotFound, format!("no note '{path}'")))?;
@@ -506,8 +504,9 @@ impl Db {
         )?;
         tx.execute("DELETE FROM chunks WHERE project = ?1 AND key = ?2", [project, key])?;
         if !deleted {
-            let mut insert =
-                tx.prepare_cached("INSERT INTO chunks(project, key, vector, heading, body) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO chunks(project, key, vector, heading, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
             for chunk in search::chunks(path, content) {
                 let vector = search::vector(key, &chunk);
                 let vector = vector.as_ref().map_or(&[][..], |v| v);
@@ -682,7 +681,8 @@ impl Db {
             rules::Conv::Private(a, b) => {
                 let other = if a == from { b } else { a };
                 let known: bool = if other.contains('/') {
-                    self.conn.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE handle = ?1)", [other], |r| r.get(0))?
+                    self.conn
+                        .query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE handle = ?1)", [other], |r| r.get(0))?
                 } else {
                     self.conn.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE name = ?1)", [other], |r| r.get(0))?
                 };
@@ -831,10 +831,12 @@ impl Db {
         self.need(s, &task.project, Access::Write)?;
         if let Some(state) = state {
             // Two agents reaching for the same task: the first one gets it.
-            if state == TaskState::Doing && task.state == TaskState::Doing
-                && let Some(other) = task.assignee.as_deref().filter(|a| *a != by && *a != assignee.unwrap_or(by)) {
-                    return fail(ErrorCode::Conflict, format!("task {id} is already being done by {other}"));
-                }
+            if state == TaskState::Doing
+                && task.state == TaskState::Doing
+                && let Some(other) = task.assignee.as_deref().filter(|a| *a != by && *a != assignee.unwrap_or(by))
+            {
+                return fail(ErrorCode::Conflict, format!("task {id} is already being done by {other}"));
+            }
             task.state = state;
             if state == TaskState::Doing && assignee.is_none() {
                 task.assignee = Some(by.to_string());
@@ -867,9 +869,9 @@ impl Db {
     pub fn claims(&self, s: &Session, project: &str) -> Outcome<Vec<Claim>> {
         self.need(s, project, Access::Read)?;
         self.conn.execute("DELETE FROM claims WHERE expires < ?1", [now_ms()])?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT path, by, reason, expires, git FROM claims WHERE project = ?1 ORDER BY by, path",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path, by, reason, expires, git FROM claims WHERE project = ?1 ORDER BY by, path")?;
         let rows = stmt.query_map([project], |r| {
             Ok(Claim {
                 path: r.get(0)?,
@@ -1011,7 +1013,10 @@ mod tests {
         assert_eq!(code(db.update_task(&ben, task.id, None, None, None, "ben")), ErrorCode::NotFound);
         // Nobody writes in another person's name.
         assert_eq!(code(db.send(&ben, "m2", "anna", "#app", "x", &GitRef::default())), ErrorCode::Denied);
-        assert_eq!(code(db.put_note(&ben, "app", "a.md", 0, "x", "anna/claude-1", &GitRef::default())), ErrorCode::Denied);
+        assert_eq!(
+            code(db.put_note(&ben, "app", "a.md", 0, "x", "anna/claude-1", &GitRef::default())),
+            ErrorCode::Denied
+        );
     }
 
     #[test]
@@ -1021,7 +1026,10 @@ mod tests {
         let a = db.register(&anna, "s1", "claude", "app", &git).unwrap();
         let b = db.register(&anna, "s2", "claude", "app", &git).unwrap();
         let c = db.register(&ben, "s1", "codex", "app", &git).unwrap();
-        assert_eq!((a.handle.as_str(), b.handle.as_str(), c.handle.as_str()), ("anna/claude-1", "anna/claude-2", "ben/codex-1"));
+        assert_eq!(
+            (a.handle.as_str(), b.handle.as_str(), c.handle.as_str()),
+            ("anna/claude-1", "anna/claude-2", "ben/codex-1")
+        );
         assert_eq!(db.register(&anna, "s1", "claude", "app", &git).unwrap().handle, a.handle);
 
         let (m, fresh) = db.send(&anna, "x", &a.handle, "ben/codex-1", "hi", &git).unwrap();

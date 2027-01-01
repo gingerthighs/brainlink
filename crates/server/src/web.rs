@@ -119,9 +119,7 @@ fn problem(status: StatusCode, message: &str) -> Answer {
 impl Web {
     async fn answer(&self, req: Request<Incoming>) -> Answer {
         match (req.method(), req.uri().path()) {
-            (&Method::GET, "/") => {
-                reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("../web/index.html"))
-            }
+            (&Method::GET, "/") => reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("../web/index.html")),
             (&Method::GET, "/style.css") => {
                 reply(StatusCode::OK, "text/css; charset=utf-8", include_str!("../web/style.css"))
             }
@@ -138,7 +136,9 @@ impl Web {
         let given = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let given = given.strip_prefix("Bearer ").and_then(|t| blake3::Hash::from_hex(t).ok());
         let body = tokio::time::timeout(Duration::from_secs(20), Limited::new(req.into_body(), MAX_BODY).collect());
-        let Ok(Ok(body)) = body.await else { return problem(StatusCode::BAD_REQUEST, "request is too big or too slow") };
+        let Ok(Ok(body)) = body.await else {
+            return problem(StatusCode::BAD_REQUEST, "request is too big or too slow");
+        };
         let Ok(value) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
             return problem(StatusCode::BAD_REQUEST, "this is not JSON");
         };

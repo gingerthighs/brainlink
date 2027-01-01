@@ -164,7 +164,8 @@ impl Notes {
                     if ui.add(egui::Button::selectable(hit.path == current, text).truncate()).clicked() {
                         chosen = Some(hit.path.clone());
                     }
-                    let start: String = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+                    let start: String =
+                        hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
                     ui.add(egui::Label::new(small(&start)).wrap());
                 }
                 return;
@@ -229,7 +230,8 @@ impl Notes {
         });
         store |= changed && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
         if open.clash {
-            let text = "Jemand hat diese Notiz gerade geändert. Speichern ersetzt diese Fassung, sie bleibt im Verlauf.";
+            let text =
+                "Jemand hat diese Notiz gerade geändert. Speichern ersetzt diese Fassung, sie bleibt im Verlauf.";
             ui.label(RichText::new(text).color(WARN));
         }
         if let Some((path, versions)) = self.versions.as_ref().filter(|(p, _)| *p == open.path) {
@@ -240,7 +242,10 @@ impl Notes {
                             let load = ui.add_enabled(!v.deleted, egui::Button::new("Laden").small());
                             if load.clicked() {
                                 let (project, path) = (project.to_string(), path.clone());
-                                link.remote(For::Version(path.clone()), Req::NoteGet { project, path, rev: Some(v.rev) });
+                                link.remote(
+                                    For::Version(path.clone()),
+                                    Req::NoteGet { project, path, rev: Some(v.rev) },
+                                );
                             }
                             let what = if v.deleted { "gelöscht" } else { "gespeichert" };
                             ui.label(format!("{} {what} von", clock(v.updated)));
@@ -251,7 +256,10 @@ impl Notes {
             });
         }
         ScrollArea::vertical().id_salt("text").auto_shrink(false).show(ui, |ui| {
-            let edit = TextEdit::multiline(&mut open.text).font(TextStyle::Monospace).desired_width(f32::INFINITY);
+            let edit = TextEdit::multiline(&mut open.text)
+                .hint_text("Text der Notiz")
+                .font(TextStyle::Monospace)
+                .desired_width(f32::INFINITY);
             ui.add_sized(ui.available_size(), edit);
         });
         if discard {

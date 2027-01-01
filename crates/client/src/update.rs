@@ -39,7 +39,10 @@ impl Release {
     fn asset(&self) -> Result<&Asset> {
         let end = if cfg!(windows) { "-setup.exe" } else { concat!("-", "x86_64", ".pkg.tar.zst") };
         ensure!(cfg!(target_arch = "x86_64"), "there are no ready-made downloads for this kind of processor");
-        self.assets.iter().find(|a| a.name.ends_with(end)).with_context(|| format!("release {} has no *{end}", self.tag_name))
+        self.assets
+            .iter()
+            .find(|a| a.name.ends_with(end))
+            .with_context(|| format!("release {} has no *{end}", self.tag_name))
     }
 }
 
@@ -100,7 +103,8 @@ async fn latest(client: &reqwest::Client) -> Result<Release> {
 async fn download(client: &reqwest::Client, asset: &Asset) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     ensure!(asset.name.chars().all(plain) && asset.size < MAX_SIZE, "unexpected file in the release: {}", asset.name);
-    let wanted = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context("the release has no checksum")?;
+    let wanted =
+        asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context("the release has no checksum")?;
     let dir = ipc::home().join("update");
     // Only ever holds the last download.
     let _ = std::fs::remove_dir_all(&dir);
@@ -144,7 +148,10 @@ impl How {
         } else if dir == ipc::user_home().join(".local/bin") {
             return Ok(How::User);
         }
-        bail!("{} was not installed by the installer, so please update it the way you got it: {REPO}/releases", dir.display())
+        bail!(
+            "{} was not installed by the installer, so please update it the way you got it: {REPO}/releases",
+            dir.display()
+        )
     }
 
     #[cfg(windows)]

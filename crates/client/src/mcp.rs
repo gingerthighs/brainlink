@@ -43,12 +43,15 @@ pub fn run(kind: Option<String>) -> Result<()> {
                 }
                 let asked = params["protocolVersion"].as_str().unwrap_or("");
                 let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
-                reply(&id, json!({
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "brainlink", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Shared memory, chat and tasks for all agents on this project. Start with brain_status if you have not seen a [BrainLink] briefing. Search notes before exploring; record decisions and a handoff.",
-                }))?;
+                reply(
+                    &id,
+                    json!({
+                        "protocolVersion": version,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "brainlink", "version": env!("CARGO_PKG_VERSION")},
+                        "instructions": "Shared memory, chat and tasks for all agents on this project. Start with brain_status if you have not seen a [BrainLink] briefing. Search notes before exploring; record decisions and a handoff.",
+                    }),
+                )?;
             }
             "ping" => reply(&id, json!({}))?,
             "tools/list" => reply(&id, json!({"tools": tools::definitions()}))?,

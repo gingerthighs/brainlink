@@ -66,9 +66,10 @@ fn remotes(config: &str) -> Vec<String> {
             in_remote = line.starts_with("[remote ");
         } else if let Some((name, value)) = line.split_once('=').filter(|_| in_remote)
             && name.trim() == "url"
-                && let Some(key) = rules::remote_key(value).filter(|k| !keys.contains(k)) {
-                    keys.push(key);
-                }
+            && let Some(key) = rules::remote_key(value).filter(|k| !keys.contains(k))
+        {
+            keys.push(key);
+        }
     }
     keys
 }

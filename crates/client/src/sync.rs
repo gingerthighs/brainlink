@@ -143,7 +143,14 @@ impl Service {
 
     /// Writes a note for an agent and sends it right away. Returns the
     /// revision, or `None` if the server is not reachable.
-    pub async fn write_note(&self, project: &str, path: &str, edit: impl FnOnce(Option<String>) -> Result<String>, by: &str, git: GitRef) -> Result<Option<i64>> {
+    pub async fn write_note(
+        &self,
+        project: &str,
+        path: &str,
+        edit: impl FnOnce(Option<String>) -> Result<String>,
+        by: &str,
+        git: GitRef,
+    ) -> Result<Option<i64>> {
         let _guard = self.sync_lock.lock().await;
         if self.prepare(project)? && self.net.connected() {
             self.pull_changes(project).await?;
@@ -227,8 +234,11 @@ impl Service {
 
         let bases = self.store().bases(project)?;
         let alive = bases.iter().filter(|b| !b.2).count();
-        let missing: HashSet<&str> =
-            bases.iter().filter(|(path, _, deleted, _)| !deleted && !files.contains_key(path)).map(|b| b.0.as_str()).collect();
+        let missing: HashSet<&str> = bases
+            .iter()
+            .filter(|(path, _, deleted, _)| !deleted && !files.contains_key(path))
+            .map(|b| b.0.as_str())
+            .collect();
         let mass = missing.len() > MASS_DELETE && missing.len() * 2 > alive;
         self.warn(
             &format!("{project}#mass"),
@@ -277,7 +287,12 @@ impl Service {
                         bail!("not synced, it contains a credential ({found})");
                     }
                     let req = Req::NotePut {
-                        project: project_s, path: path_s, base_rev: base.rev, content: content.clone(), by, git,
+                        project: project_s,
+                        path: path_s,
+                        base_rev: base.rev,
+                        content: content.clone(),
+                        by,
+                        git,
                     };
                     (req, Some(content))
                 }

@@ -79,7 +79,10 @@ pub fn fill_vectors(conn: &Connection) -> rusqlite::Result<()> {
     })?;
     for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
         let new = vector(&row.1, &row.2);
-        conn.execute("UPDATE chunks SET vector = ?1 WHERE id = ?2", params![new.as_ref().map_or(&[][..], |v| v), row.0])?;
+        conn.execute(
+            "UPDATE chunks SET vector = ?1 WHERE id = ?2",
+            params![new.as_ref().map_or(&[][..], |v| v), row.0],
+        )?;
     }
     Ok(())
 }

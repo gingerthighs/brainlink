@@ -87,8 +87,9 @@ pub fn new_invite(
     let addr: EndpointAddr = serde_json::from_slice(&addr)?;
     let mut secret = [0u8; 16];
     getrandom::fill(&mut secret).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
-    let expires =
-        db.invite(by, &secret, user, owner, projects, hours).map_err(|db::Fail(_, message)| anyhow::anyhow!(message))?;
+    let expires = db
+        .invite(by, &secret, user, owner, projects, hours)
+        .map_err(|db::Fail(_, message)| anyhow::anyhow!(message))?;
     Ok((ticket::encode(&addr, &secret), expires))
 }
 

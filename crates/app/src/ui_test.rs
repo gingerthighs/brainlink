@@ -13,6 +13,9 @@ struct Running(Vec<Child>);
 
 impl Drop for Running {
     fn drop(&mut self) {
+        // The window is closed by now. A request it still had open would start
+        // a new service if the old one was gone already.
+        std::thread::sleep(Duration::from_millis(300));
         for child in &mut self.0 {
             let _ = child.kill();
             let _ = child.wait();
@@ -37,6 +40,8 @@ fn until(h: &mut Harness<App>, what: &str, mut check: impl FnMut(&Harness<App>) 
     loop {
         h.step();
         if check(h) {
+            // Every field and button in every view needs a name for screen readers.
+            h.check_accessibility();
             return;
         }
         assert!(start.elapsed() < Duration::from_secs(15), "timed out: {what}");

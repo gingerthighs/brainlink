@@ -1,4 +1,6 @@
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Response, RichText, Stroke, TextStyle, Ui, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Response, RichText, Stroke, TextStyle, Ui, Vec2,
+};
 
 pub const BACK: Color32 = Color32::from_rgb(18, 21, 28);
 pub const SIDE: Color32 = Color32::from_rgb(23, 27, 36);
@@ -36,7 +38,13 @@ pub fn apply(ctx: &egui::Context) {
         v.selection.bg_fill = Color32::from_rgb(38, 84, 80);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         v.hyperlink_color = BLUE;
-        for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
             w.corner_radius = CornerRadius::same(7);
         }
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);

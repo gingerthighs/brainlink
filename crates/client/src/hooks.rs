@@ -22,9 +22,10 @@ pub fn run(agent: &str, event: &str) -> i32 {
     let caller = Caller {
         kind: agent.to_string(),
         session: Some(session.to_string()),
-        cwd: input["cwd"].as_str().map(str::to_string).unwrap_or_else(|| {
-            std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
-        }),
+        cwd: input["cwd"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()),
         ancestors: sys::ancestors(),
         program: None,
     };

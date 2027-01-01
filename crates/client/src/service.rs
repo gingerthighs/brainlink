@@ -189,9 +189,10 @@ impl Service {
             }
             let started = std::time::Instant::now();
             if !self.net.connected()
-                && let Err(e) = self.net.connect().await {
-                    self.warn("#net", Some(format!("server not reachable: {e:#}")));
-                }
+                && let Err(e) = self.net.connect().await
+            {
+                self.warn("#net", Some(format!("server not reachable: {e:#}")));
+            }
             if self.net.connected() {
                 self.warn("#net", None);
                 let _ = self.events.send(None);
@@ -249,7 +250,9 @@ impl Service {
         for project in before.iter().filter(|p| me.projects.iter().all(|now| now.id != **p)) {
             let moved = self.retire(project).await;
             let text = match moved {
-                Ok(Some(dir)) => format!("{project}: no longer on the server, your copy of the notes is in {}", dir.display()),
+                Ok(Some(dir)) => {
+                    format!("{project}: no longer on the server, your copy of the notes is in {}", dir.display())
+                }
                 Ok(None) => continue,
                 Err(e) => format!("{project}: no longer on the server, but the folder could not be moved: {e:#}"),
             };
@@ -491,8 +494,7 @@ impl Service {
 
     async fn register(&self, key: &str) -> Result<()> {
         let Some(s) = self.sessions.lock().unwrap().iter().find(|s| s.key == key).cloned() else { return Ok(()) };
-        let req =
-            Req::AgentRegister { key: s.key, kind: s.kind, project: s.project.clone(), git: s.git };
+        let req = Req::AgentRegister { key: s.key, kind: s.kind, project: s.project.clone(), git: s.git };
         let Res::Agent(agent) = self.ask(&req).await? else { bail!("unexpected answer") };
         self.update(key, |s| s.handle = Some(agent.handle.clone()));
         self.store().set_session(key, &agent.handle, &s.project, s.cursor)?;
@@ -745,7 +747,12 @@ impl Service {
             // The edit does not have to wait for this.
             tokio::spawn(async move {
                 let req = Req::ClaimAdd {
-                    project, paths: free, by: me, reason: "editing".into(), minutes: EDIT_CLAIM_MINUTES, git,
+                    project,
+                    paths: free,
+                    by: me,
+                    reason: "editing".into(),
+                    minutes: EDIT_CLAIM_MINUTES,
+                    git,
                 };
                 let _ = service.ask(&req).await;
             });
@@ -763,9 +770,10 @@ impl Service {
 async fn queue_for_codex(s: &Session, text: &str) -> Result<()> {
     let id = s.key.split_once(':').map_or("", |(_, id)| id).to_string();
     // The running Codex program itself, or the one from the search path.
-    let own = s.program.clone().filter(|p| {
-        Path::new(p).file_stem().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("codex"))
-    });
+    let own = s
+        .program
+        .clone()
+        .filter(|p| Path::new(p).file_stem().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("codex")));
     let (cwd, text) = (s.cwd.clone(), text.to_string());
     let run = move || {
         let mut last = anyhow::anyhow!("the program 'codex' was not found");
