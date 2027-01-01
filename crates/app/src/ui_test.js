@@ -62,6 +62,8 @@ async function run() {
   await click("Ordner verbinden");
   await see("So geht es los");
   if (location.hash !== "#/p/mein-spiel") throw new Error(location.hash);
+  await see("Ordner ist verbunden");
+  await button("Weiteren Ordner wählen");
   accessible();
 
   // Somebody else joins.

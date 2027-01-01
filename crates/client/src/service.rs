@@ -171,6 +171,7 @@ impl Service {
     pub fn status(&self) -> Status {
         let me = self.me();
         let (path, rtt_ms) = self.net.path();
+        let folders = self.store().links().unwrap_or_default();
         let sessions = self.sessions.lock().unwrap();
         let agents = self.agents.lock().unwrap();
         Status {
@@ -184,6 +185,7 @@ impl Service {
             device: me.as_ref().map(|m| m.device.clone()).unwrap_or_default(),
             vault: self.vault.clone(),
             projects: me.map(|m| m.projects).unwrap_or_default(),
+            folders,
             sessions: sessions
                 .iter()
                 .filter_map(|s| {

@@ -18,6 +18,21 @@ export const linkFolder = (project) => attempt(async () => {
   await load();
 });
 
+/// What is connected already: folders on this PC, and repositories by their
+/// remote, wherever they are.
+const connected = (p) => [
+  ...(state.me.folders ?? []).filter(([, id]) => id === p.id).map(([path]) => path),
+  ...(p.keys ?? []).map((key) => (key.startsWith("remote:") ? key.slice(7) : "ein Git-Repository ohne Remote")),
+];
+
+function folderStep(p) {
+  const all = connected(p), more = all.length - 3;
+  if (!all.length) return h("li", {}, h("b", {}, "Ordner verbinden"), h("p", {}, inApp ? "Wähle den Ordner, in dem eure Agents arbeiten. Auf anderen PCs wird er am Git-Remote erkannt." : "Auf dem PC, im Ordner des Projekts:"),
+    inApp ? button("Ordner wählen", linkFolder(p.id), { icon: "folder", kind: "primary" }) : snippet(`brainlink link ${p.id}`));
+  return h("li", { class: "finished" }, h("b", {}, all.length > 1 ? "Ordner sind verbunden" : "Ordner ist verbunden"), all.slice(0, 3).map((folder) => h("p", { class: "folder" }, folder)), more > 0 ? h("p", {}, `und ${more} weitere`) : "",
+    inApp ? button("Weiteren Ordner wählen", linkFolder(p.id), { icon: "folder" }) : "");
+}
+
 export const projectMenu = (p) => (event) => menu(event, [
   inApp && { icon: "folder", label: "Ordner verbinden …", run: linkFolder(p.id) },
   inApp && { icon: "external", label: "Notizen im Dateimanager", run: attempt(() => local("open", { project: p.id })) },
@@ -57,7 +72,7 @@ export function projectView({ project }) {
       const moments = state.moments.filter((m) => m.project === project);
       return h("div", { class: "page project", style: tone(project) },
         untouched ? h("section", { class: "card start" }, h("h2", {}, "So geht es los"), h("ol", { class: "steps" },
-          h("li", {}, h("b", {}, "Ordner verbinden"), h("p", {}, inApp ? "Wähle den Ordner, in dem eure Agents arbeiten. Auf anderen PCs wird er am Git-Remote erkannt." : "Auf dem PC, im Ordner des Projekts:"), inApp ? button("Ordner wählen", linkFolder(project), { icon: "folder", kind: "primary" }) : snippet(`brainlink link ${project}`)),
+          folderStep(p),
           h("li", {}, h("b", {}, "Leute dazuholen"), h("p", {}, "Jeder bekommt einen eigenen Zugang."), mayManage(p) ? button("Einladen", () => invite(project), { icon: "invite" }) : ""),
           h("li", {}, h("b", {}, "Agent starten"), h("p", {}, "Er meldet sich von selbst an und schreibt ab jetzt hier mit.")))) : "",
         stuck.length ? h("section", {}, h("div", { class: "card list" }, stuck.map((task) => waitingRow({ task })))) : "",

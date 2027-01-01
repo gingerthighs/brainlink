@@ -207,6 +207,13 @@ impl Store {
         Ok(self.conn.query_row("SELECT project FROM links WHERE root = ?1", [root], |r| r.get(0)).optional()?)
     }
 
+    /// All connected folders, each with its project.
+    pub fn links(&self) -> Result<Vec<(String, String)>> {
+        let mut query = self.conn.prepare("SELECT root, project FROM links ORDER BY root")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn set_link(&self, root: &str, project: &str) -> Result<()> {
         self.conn.execute("INSERT OR REPLACE INTO links(root, project) VALUES (?1, ?2)", [root, project])?;
         Ok(())

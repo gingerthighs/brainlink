@@ -147,6 +147,10 @@ pub struct Status {
     pub device: String,
     pub vault: PathBuf,
     pub projects: Vec<Project>,
+    /// Folders on this PC that Git says nothing about, each with its project.
+    /// For repositories there is [`Project::keys`], which is the same everywhere.
+    #[serde(default)]
+    pub folders: Vec<(String, String)>,
     pub sessions: Vec<Agent>,
     /// Things the user should know, such as a note that cannot be synced.
     pub warnings: Vec<String>,
