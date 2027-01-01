@@ -82,7 +82,7 @@ fn a_person_can_join_chat_write_notes_and_invite() {
     let out = Command::new(program("brainlink-server")).args(["invite", "--owner", "anna"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
-    let note = dir.path().join("vault").join("mein-spiel").join("ideen").join("level-eins.md");
+    let note = dir.path().join("vault").join("my-game").join("ideas").join("level-one.md");
     let page = Server::start(
         0,
         vec![
@@ -90,7 +90,7 @@ fn a_person_can_join_chat_write_notes_and_invite() {
             // Somebody else, or an agent, changes the open note.
             (
                 "/outside",
-                Box::new(move || format!("{:?}", std::fs::write(&note, "# Level eins\n\nJetzt am Strand.\n"))),
+                Box::new(move || format!("{:?}", std::fs::write(&note, "# Level one\n\nNow at the beach.\n"))),
             ),
         ],
     );

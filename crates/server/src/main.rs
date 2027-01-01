@@ -4,6 +4,7 @@ mod db;
 mod graph;
 mod meaning;
 mod net;
+mod proposals;
 mod search;
 mod web;
 

@@ -22,20 +22,20 @@ const frame = (...content) => h("div", { class: "enter", key: "enter" }, backdro
 export function enterView() {
   if (state.phase === "start") {
     return state.problem
-      ? frame(h("h1", {}, "Hier hakt etwas"), h("p", { class: "weak" }, state.problem), button("Nochmal versuchen", attempt(load), { kind: "primary big" }))
-      : frame(h("p", { class: "weak" }, "Einen Moment …"));
+      ? frame(h("h1", {}, "Something is stuck"), h("p", { class: "weak" }, state.problem), button("Try again", attempt(load), { kind: "primary big" }))
+      : frame(h("p", { class: "weak" }, "One moment…"));
   }
   if (!inApp) {
-    return frame(h("h1", {}, "Willkommen zurück"), h("p", { class: "weak" }, "Melde dich mit dem Passwort des Servers an."),
+    return frame(h("h1", {}, "Welcome back"), h("p", { class: "weak" }, "Sign in with the password of the server."),
       h("form", { onsubmit: attempt(async (e) => {
         e.preventDefault();
         await signIn(e.target.querySelector("input").value);
         await load();
-      }) }, h("input", { type: "password", "aria-label": "Passwort", placeholder: "Passwort", autocomplete: "current-password", required: true, autofocus: true }), button("Anmelden", null, { kind: "primary big", type: "submit" })),
-      h("p", { class: "hint" }, "Es steht im Log des Servers, oder: ", h("code", {}, "brainlink-server password")));
+      }) }, h("input", { type: "password", "aria-label": "Password", placeholder: "Password", autocomplete: "current-password", required: true, autofocus: true }), button("Sign in", null, { kind: "primary big", type: "submit" })),
+      h("p", { class: "hint" }, "It is in the log of the server, or: ", h("code", {}, "brainlink-server password")));
   }
   let code = "";
-  return frame(h("h1", {}, "Willkommen bei BrainLink"), h("p", { class: "weak" }, "Ein gemeinsames Gedächtnis für dich, deine Leute und eure Agents. Füge die Einladung ein, die du bekommen hast."),
+  return frame(h("h1", {}, "Welcome to BrainLink"), h("p", { class: "weak" }, "A shared memory for you, your people and your agents. Paste the invitation you were sent."),
     h("form", { onsubmit: attempt(async (e) => {
       e.preventDefault();
       const [area, device, agents] = e.target.querySelectorAll("textarea, input");
@@ -44,7 +44,7 @@ export function enterView() {
       await local("join", { code, device: device.value.trim() || state.me.device || "PC" });
       if (agents.checked) await local("setup").catch((e) => toast(e.message, true));
       await load();
-    }) }, h("textarea", { rows: 4, "aria-label": "Einladung", placeholder: "Einladung hier einfügen", required: true, autofocus: true, spellcheck: "false" }),
-    h("label", {}, "Wie soll dieser PC heißen?", h("input", { value: state.me.device ?? "", maxlength: 40, placeholder: "zum Beispiel Laptop" })),
-    h("label", { class: "check" }, h("input", { type: "checkbox", checked: true }), h("span", {}, "Agents verbinden", h("small", {}, "Claude Code, Codex und OpenCode auf diesem PC"))), button("Loslegen", null, { kind: "primary big", type: "submit" })));
+    }) }, h("textarea", { rows: 4, "aria-label": "Invitation", placeholder: "Paste the invitation here", required: true, autofocus: true, spellcheck: "false" }),
+    h("label", {}, "What should this PC be called?", h("input", { value: state.me.device ?? "", maxlength: 40, placeholder: "for example laptop" })),
+    h("label", { class: "check" }, h("input", { type: "checkbox", checked: true }), h("span", {}, "Connect agents", h("small", {}, "Claude Code, Codex and OpenCode on this PC"))), button("Get started", null, { kind: "primary big", type: "submit" })));
 }

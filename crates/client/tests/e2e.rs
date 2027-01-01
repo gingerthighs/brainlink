@@ -587,10 +587,7 @@ fn the_author_hears_that_nobody_started() {
         .unwrap();
     assert_eq!(n, 1);
     let (code, text) = finish(sleeping);
-    assert!(
-        code == 2 && text.contains("private · brainlink ·") && text.contains("kein Agent hat angefangen"),
-        "{text}"
-    );
+    assert!(code == 2 && text.contains("private · brainlink ·") && text.contains("no agent started"), "{text}");
     assert!(a.ok("task", json!({"action": "list"})).contains("#1 [blocked] Write tests"));
     anna.run(&["stop"]);
 }
@@ -690,8 +687,15 @@ fn notes_tasks_and_claims_through_tools() {
     assert!(!a.call("task", json!({"action": "update", "id": 1, "state": "doing"})).0);
     // Whoever wrote the task hears how it ended.
     b.ok("task", json!({"action": "update", "id": 1, "state": "done", "text": "All green"}));
-    let news = until("news of the task", || Some(a.ok("msg_inbox", json!({}))).filter(|t| t.contains("ist erledigt")));
+    let news = until("news of the task", || Some(a.ok("msg_inbox", json!({}))).filter(|t| t.contains("is done")));
     assert!(news.contains("ben/claude-1") && news.contains("Write tests") && news.contains("All green"), "{news}");
+
+    // An agent has an idea. It is up to people whether it becomes a task.
+    assert!(a.ok("proposal", json!({"action": "list"})).contains("No proposals"));
+    let text = a.ok("proposal", json!({"action": "add", "title": "Dark mode", "text": "Easier on the eyes"}));
+    assert!(text.contains("Dark mode [open, 0 for, 0 against, 2 needed] from anna/claude-1"), "{text}");
+    assert!(b.ok("proposal", json!({"action": "list"})).contains("Easier on the eyes"));
+    assert!(!b.ok("task", json!({"action": "list"})).contains("Dark mode"));
 
     // Editing claims the file, and the next agent gets a warning. Once.
     let file = |pc: &Pc| json!({"tool_input": {"file_path": pc.repo.join("src").join("main.rs")}});

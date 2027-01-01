@@ -1,6 +1,7 @@
 //! Connections, requests and live events.
 
 use crate::db::{Audience, Db, Fail, Outcome, Session};
+use crate::proposals::Decision;
 use crate::{graph, load_key, new_invite};
 use anyhow::{Context, Result};
 use brainlink_proto::*;
@@ -171,6 +172,20 @@ impl Server {
         };
         self.publish(to, Event::Message(message));
         Ok(())
+    }
+
+    fn announce(&self, decision: Decision) -> Outcome<Res> {
+        let Decision { proposal, task, news } = decision;
+        let project = || Audience::Project(proposal.project.clone());
+        // Programs from before proposals understand this one too.
+        self.publish(project(), Event::ProjectsChanged);
+        if let Some(task) = task {
+            self.publish(project(), Event::Task(task));
+        }
+        for message in news {
+            self.publish_message(message)?;
+        }
+        Ok(Res::Proposal(proposal))
     }
 
     fn deal(&self) {
@@ -417,6 +432,15 @@ impl Server {
                 }
                 Res::Task(task)
             }
+
+            Req::ProposalList { project } => Res::Proposals { proposals: db.proposals(s, &project)? },
+            Req::ProposalAdd { project, title, body, by } => {
+                let proposal = db.add_proposal(s, &project, &title, &body, &by)?;
+                self.publish(project_event(&project), Event::ProjectsChanged);
+                Res::Proposal(proposal)
+            }
+            Req::ProposalVote { id, yes } => self.announce(db.vote(s, id, yes)?)?,
+            Req::ProposalDecide { id, accept } => self.announce(db.decide(s, id, accept)?)?,
 
             Req::ClaimAdd { project, paths, by, reason, minutes, git } => {
                 let (granted, claims) = db.claim(s, &project, &paths, &by, &reason, minutes, &git)?;

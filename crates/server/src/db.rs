@@ -40,7 +40,7 @@ impl From<&'static str> for Fail {
     }
 }
 
-fn fail<T>(code: ErrorCode, message: impl Into<String>) -> Outcome<T> {
+pub(crate) fn fail<T>(code: ErrorCode, message: impl Into<String>) -> Outcome<T> {
     Err(Fail(code, message.into()))
 }
 
@@ -60,22 +60,29 @@ pub struct Session {
     pub owner: bool,
 }
 
-pub struct Db {
-    conn: Connection,
+impl Session {
+    /// The server itself, when it has to say something.
+    pub(crate) fn server() -> Self {
+        Self { device: String::new(), device_name: String::new(), user: rules::SERVER.into(), owner: true }
+    }
 }
 
-fn word<T: Serialize>(value: T) -> String {
+pub struct Db {
+    pub(crate) conn: Connection,
+}
+
+pub(crate) fn word<T: Serialize>(value: T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(s)) => s,
         _ => unreachable!("only used with plain enums"),
     }
 }
 
-fn from_word<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
+pub(crate) fn from_word<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
     serde_json::from_value(serde_json::Value::String(text)).map_err(bad_column)
 }
 
-fn json<T: Serialize>(value: &T) -> String {
+pub(crate) fn json<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).expect("plain data always encodes")
 }
 
@@ -87,7 +94,7 @@ fn bad_column(e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
 }
 
-fn limited(text: &str, max: usize, what: &str) -> Outcome<()> {
+pub(crate) fn limited(text: &str, max: usize, what: &str) -> Outcome<()> {
     if text.len() > max {
         return fail(ErrorCode::Invalid, format!("{what} is too long (limit {max} bytes)"));
     }
@@ -256,7 +263,7 @@ impl Db {
             .optional()?)
     }
 
-    fn need(&self, s: &Session, project: &str, wanted: Access) -> Outcome<()> {
+    pub(crate) fn need(&self, s: &Session, project: &str, wanted: Access) -> Outcome<()> {
         match self.access(s, project)? {
             Some(a) if a >= wanted => Ok(()),
             Some(_) => fail(ErrorCode::Denied, format!("no {} access to project '{project}'", word(wanted))),
@@ -266,7 +273,7 @@ impl Db {
     }
 
     /// `name` must be the user or one of the user's agents.
-    fn own(&self, s: &Session, name: &str) -> Outcome<()> {
+    pub(crate) fn own(&self, s: &Session, name: &str) -> Outcome<()> {
         rules::check_party(name)?;
         if rules::user_of(name) != s.user {
             return fail(ErrorCode::Denied, format!("'{name}' does not belong to you"));
@@ -318,7 +325,10 @@ impl Db {
     pub fn delete_project(&mut self, s: &Session, project: &str) -> Outcome<()> {
         self.need(s, project, Access::Admin)?;
         let tx = self.conn.transaction()?;
-        for table in ["claims", "tasks", "agents", "chunks", "versions", "notes", "members", "project_keys"] {
+        tx.execute("DELETE FROM votes WHERE proposal IN (SELECT id FROM proposals WHERE project = ?1)", [project])?;
+        for table in
+            ["proposals", "claims", "tasks", "agents", "chunks", "versions", "notes", "members", "project_keys"]
+        {
             tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [project])?;
         }
         let topics = format!("#{project}/");
@@ -1055,7 +1065,7 @@ impl Db {
         })
     }
 
-    fn task(&self, id: i64) -> Outcome<Task> {
+    pub(crate) fn task(&self, id: i64) -> Outcome<Task> {
         self.conn
             .prepare_cached(&format!("{} WHERE id = ?1", Self::TASK))?
             .query_row([id], Self::task_row)
@@ -1176,18 +1186,17 @@ impl Db {
         let note = note.map(str::trim).filter(|n| !n.is_empty());
         let moved = before.state != task.state;
         let handed = before.assignee != task.assignee;
-        let what = format!("Aufgabe #{} „{}“", task.id, task.title);
+        let what = format!("Task #{} “{}”", task.id, task.title);
         let state = match task.state {
-            TaskState::Open => "offen",
-            TaskState::Doing => "in Arbeit",
-            TaskState::Blocked => "wartet",
-            TaskState::Done => "erledigt",
+            TaskState::Open => "open",
+            TaskState::Doing => "in progress",
+            TaskState::Blocked => "waiting",
+            TaskState::Done => "done",
         };
         let news = match task.state {
-            _ if !moved => format!("Neue Notiz an {what}"),
-            TaskState::Open => format!("{what} ist wieder offen"),
-            TaskState::Blocked => format!("{what} wartet"),
-            _ => format!("{what} ist {state}"),
+            _ if !moved => format!("New note on {what}"),
+            TaskState::Open => format!("{what} is open again"),
+            _ => format!("{what} is {state}"),
         };
         let mut to = Vec::new();
         if let Some(a) = task.assignee.as_deref()
@@ -1195,28 +1204,35 @@ impl Db {
             // An open task wakes its agent anyway.
             && !(task.state == TaskState::Open && a.contains('/'))
         {
-            to.push((a, if handed { format!("{what} ist jetzt bei dir ({state})") } else { news.clone() }));
+            to.push((a, if handed { format!("{what} is yours now ({state})") } else { news.clone() }));
         }
         if let Some(a) = before.assignee.as_deref().filter(|_| handed) {
             let now = match task.assignee.as_deref() {
-                Some(new) => format!("bei {}", self.address(new).unwrap_or_else(|_| new.into())),
-                None => "bei niemandem".into(),
+                Some(new) => format!("went from you to {}", self.address(new).unwrap_or_else(|_| new.into())),
+                None => "is no longer yours, and nobody has it".into(),
             };
-            to.push((a, format!("{what} ist nicht mehr bei dir, sondern {now} ({state})")));
+            to.push((a, format!("{what} {now} ({state})")));
         }
         if moved && matches!(task.state, TaskState::Done | TaskState::Blocked) {
             to.push((&task.by, news));
         }
-        self.tell(s, task, to, note, by)
+        self.tell(s, &task.project, to, note, by)
     }
 
-    /// Sends news of a task, at most one message to everybody.
-    fn tell(&self, s: &Session, task: &Task, to: Vec<(&str, String)>, note: Option<&str>, by: &str) -> Vec<Message> {
+    /// Sends news of a project, at most one message to everybody.
+    pub(crate) fn tell(
+        &self,
+        s: &Session,
+        project: &str,
+        to: Vec<(&str, String)>,
+        note: Option<&str>,
+        by: &str,
+    ) -> Vec<Message> {
         let mut told = vec![by.to_string()];
         let mut out = Vec::new();
         for (party, head) in to {
             let sent = self.reachable(party).and_then(|party| {
-                if told.contains(&party) || !self.sees(rules::user_of(&party), &task.project)? {
+                if told.contains(&party) || !self.sees(rules::user_of(&party), project)? {
                     return Ok(());
                 }
                 let mut text = head;
@@ -1236,7 +1252,7 @@ impl Db {
                 Ok(())
             });
             if let Err(Fail(_, problem)) = sent {
-                eprintln!("{party} was not told about task {}: {problem}", task.id);
+                eprintln!("{party} did not get news from {project}: {problem}");
             }
         }
         out
@@ -1319,10 +1335,10 @@ impl Db {
                     }
                     let name = owner.map(|a| a.name).filter(|n| !n.is_empty());
                     say(format!(
-                        "{} ist nicht mehr da, die Aufgabe ist wieder frei.",
+                        "{} is gone, the task is free again.",
                         match name {
-                            Some(name) => format!("„{name}“"),
-                            None => "Der Agent".into(),
+                            Some(name) => format!("“{name}”"),
+                            None => "The agent".into(),
                         }
                     ));
                     (task.state, task.assignee) = (TaskState::Open, None);
@@ -1339,20 +1355,13 @@ impl Db {
                         changed.push(self.save_task(&task, 0, tries + 1)?);
                         continue;
                     }
-                    let why =
-                        format!("{TRIES} Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen.");
+                    let why = format!("{TRIES} tries, but no agent started. Please pick somebody yourself.");
                     say(why.clone());
                     task.state = TaskState::Blocked;
                     let task = self.save_task(&task, 0, tries + 1)?;
                     // Nobody did this, so the server itself has to say it.
-                    let server = Session {
-                        device: String::new(),
-                        device_name: String::new(),
-                        user: rules::SERVER.into(),
-                        owner: true,
-                    };
-                    let head = format!("Aufgabe #{} „{}“ wartet", task.id, task.title);
-                    news.extend(self.tell(&server, &task, vec![(&task.by, head)], Some(&why), rules::SERVER));
+                    let to = vec![(task.by.as_str(), format!("Task #{} “{}” is waiting", task.id, task.title))];
+                    news.extend(self.tell(&Session::server(), &task.project, to, Some(&why), rules::SERVER));
                     changed.push(task);
                 }
                 (TaskState::Open, None) if task.assignee.is_none() && deal => {
@@ -1464,10 +1473,10 @@ fn secret_hash(secret: &[u8; 16]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn setup() -> (Db, Session, Session) {
+    pub(crate) fn setup() -> (Db, Session, Session) {
         let mut db = Db::memory();
         db.invite(None, &[1; 16], "anna", true, &[], 1).unwrap();
         let anna = db.join("dev-anna", "pc", &[1; 16]).unwrap();
@@ -1477,7 +1486,7 @@ mod tests {
         (db, anna, ben)
     }
 
-    fn code<T: std::fmt::Debug>(r: Outcome<T>) -> ErrorCode {
+    pub(crate) fn code<T: std::fmt::Debug>(r: Outcome<T>) -> ErrorCode {
         r.unwrap_err().0
     }
 
@@ -1610,7 +1619,7 @@ mod tests {
     fn no_task_is_forgotten() {
         let (mut db, anna, ben) = setup();
         let git = GitRef::default();
-        for (s, key, name) in [(&anna, "s1", "Eins"), (&anna, "s2", "Zwei"), (&ben, "s3", "Drei")] {
+        for (s, key, name) in [(&anna, "s1", "Eins"), (&anna, "s2", "Zwei"), (&ben, "s3", "Three")] {
             db.register(s, key, "claude", "app", &git, Some(name), None).unwrap();
         }
         let state = |db: &Db, s: &Session, handle: &str, state: AgentState, deaf: bool| {
@@ -1619,7 +1628,7 @@ mod tests {
         let (one, two, three) = ("anna/claude-1", "anna/claude-2", "ben/claude-1");
         let by = |t: &Task| t.assignee.clone().unwrap_or_default();
         let start = now_ms();
-        let t = db.add_task(&anna, "app", "Testen", "", two, None, &git).unwrap();
+        let t = db.add_task(&anna, "app", "Test it", "", two, None, &git).unwrap();
         // Time for somebody to take it by hand, then whoever wrote it gets it.
         assert!(db.deal(start).unwrap().0.is_empty());
         let after = |minutes: i64| now_ms() + minutes * MINUTE;
@@ -1633,10 +1642,9 @@ mod tests {
         assert_eq!(by(&db.deal(after(30)).unwrap().0[0]), "");
         assert_eq!(by(&db.deal(after(33)).unwrap().0[0]), two);
         let (stuck, news) = db.deal(after(50)).unwrap();
-        assert!(stuck[0].state == TaskState::Blocked && stuck[0].body.contains("3 Versuche"), "{stuck:?}");
+        assert!(stuck[0].state == TaskState::Blocked && stuck[0].body.contains("3 tries"), "{stuck:?}");
         // Whoever wrote it hears that, and nobody can pretend to be the server.
-        let text = "Aufgabe #1 „Testen“ wartet:\n\n\
-                    3 Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen.";
+        let text = "Task #1 “Test it” is waiting:\n\n3 tries, but no agent started. Please pick somebody yourself.";
         assert_eq!(
             (news.len(), news[0].conv.as_str(), news[0].from.as_str(), news[0].body.as_str()),
             (1, "anna/claude-2|brainlink", "brainlink", text)
@@ -1667,7 +1675,7 @@ mod tests {
         assert!(!db.deal(after(5)).unwrap().0.iter().any(|x| x.id == t.id));
         let freed = db.deal(after(16)).unwrap().0.into_iter().find(|x| x.id == t.id).unwrap();
         assert!(freed.state == TaskState::Open && by(&freed).is_empty(), "{freed:?}");
-        assert!(freed.body.contains("„Drei“ ist nicht mehr da"), "{freed:?}");
+        assert!(freed.body.contains("“Three” is gone"), "{freed:?}");
     }
 
     #[test]
@@ -1681,25 +1689,25 @@ mod tests {
             (Some(TaskState::Open), Some(TaskState::Doing), Some(TaskState::Blocked), Some(TaskState::Done));
         let convs = |news: &[Message]| news.iter().map(|m| m.conv.clone()).collect::<Vec<_>>();
 
-        let t = db.add_task(&anna, "app", "Bauen", "", one, None, &git).unwrap();
+        let t = db.add_task(&anna, "app", "Build it", "", one, None, &git).unwrap();
         assert!(db.change_task(&ben, t.id, doing, None, None, two).unwrap().1.is_empty(), "a start is no news");
         assert!(db.change_task(&ben, t.id, None, None, Some("halb"), two).unwrap().1.is_empty());
-        let (_, news) = db.change_task(&ben, t.id, done, None, Some("Läuft."), two).unwrap();
+        let (_, news) = db.change_task(&ben, t.id, done, None, Some("Works."), two).unwrap();
         assert_eq!(convs(&news), ["anna/claude-1|ben/claude-1"]);
-        assert_eq!((news[0].from.as_str(), news[0].body.as_str()), (two, "Aufgabe #1 „Bauen“ ist erledigt:\n\nLäuft."));
+        assert_eq!((news[0].from.as_str(), news[0].body.as_str()), (two, "Task #1 “Build it” is done:\n\nWorks."));
         assert!(rules::wakes(&news[0].conv, &news[0].from, &news[0].mentions, one));
         assert!(db.change_task(&ben, t.id, done, None, None, two).unwrap().1.is_empty(), "it was done already");
 
         // A note from somebody else reaches the agent that has the task, even if it is stuck.
         db.change_task(&ben, t.id, blocked, None, None, two).unwrap();
-        let (_, news) = db.change_task(&anna, t.id, None, None, Some("Nimm Plan B"), one).unwrap();
+        let (_, news) = db.change_task(&anna, t.id, None, None, Some("Take plan B"), one).unwrap();
         assert_eq!(convs(&news), ["anna/claude-1|ben/claude-1"]);
-        assert!(news[0].body.starts_with("Neue Notiz an Aufgabe #1") && news[0].body.ends_with("Nimm Plan B"));
+        assert!(news[0].body.starts_with("New note on Task #1") && news[0].body.ends_with("Take plan B"));
         // An open task wakes its agent without a message.
         assert!(db.change_task(&anna, t.id, open, None, Some("weiter"), one).unwrap().1.is_empty());
 
         // Somebody else gets it in the middle of the work: both hear it.
-        db.register(&ben, "s3", "claude", "app", &git, Some("Drei"), None).unwrap();
+        db.register(&ben, "s3", "claude", "app", &git, Some("Three"), None).unwrap();
         let three = "ben/claude-2";
         db.change_task(&ben, t.id, doing, None, None, two).unwrap();
         let bodies = |news: &[Message]| news.iter().map(|m| m.body.clone()).collect::<Vec<_>>();
@@ -1708,8 +1716,8 @@ mod tests {
         assert_eq!(
             bodies(&news),
             [
-                "Aufgabe #1 „Bauen“ ist jetzt bei dir (in Arbeit).",
-                "Aufgabe #1 „Bauen“ ist nicht mehr bei dir, sondern bei ben/drei (in Arbeit)."
+                "Task #1 “Build it” is yours now (in progress).",
+                "Task #1 “Build it” went from you to ben/three (in progress)."
             ]
         );
         // One message that fails does not take the other with it.
@@ -1726,7 +1734,7 @@ mod tests {
         }
         db.conn.execute_batch("DROP TRIGGER broken").unwrap();
         let (_, news) = db.change_task(&anna, t.id, None, Some(""), None, one).unwrap();
-        assert!(news[0].body.contains("sondern bei niemandem"), "{news:?}");
+        assert!(news[0].body.contains("nobody has it"), "{news:?}");
         db.change_task(&ben, t.id, doing, None, None, two).unwrap();
 
         // The session that wrote it is over, so its person hears it.
@@ -1734,7 +1742,7 @@ mod tests {
         let (_, news) = db.change_task(&ben, t.id, blocked, None, None, two).unwrap();
         assert_eq!(
             (convs(&news), news[0].body.as_str()),
-            (vec!["anna|ben/claude-1".into()], "Aufgabe #1 „Bauen“ wartet.")
+            (vec!["anna|ben/claude-1".into()], "Task #1 “Build it” is waiting.")
         );
 
         // Nobody hears of a project that was taken away from them.
@@ -1789,7 +1797,7 @@ mod tests {
         db.put_note(&anna, "app", "b.md", 0, "eins", "anna", &git).unwrap().unwrap();
         db.put_note(&anna, "app", "b.md", 1, "# Zwei\nzwei drei", "anna", &git).unwrap().unwrap();
         db.send(&anna, "m1", "anna", "#app/ui", "hallo", &git).unwrap();
-        db.add_task(&anna, "app", "Bauen", "", "anna", None, &git).unwrap();
+        db.add_task(&anna, "app", "Build it", "", "anna", None, &git).unwrap();
 
         let stranger = Session { device: "x".into(), device_name: "x".into(), user: "carl".into(), owner: false };
         let (beats, moments) = db.beats(&stranger, 0).unwrap();
@@ -1805,7 +1813,7 @@ mod tests {
         assert_eq!((app.days.len(), app.days[PULSE_DAYS - 1]), (PULSE_DAYS, 4));
         let of_app: Vec<_> = moments.iter().filter(|m| m.project == "app").map(|m| &m.what).collect();
         assert!(of_app.contains(&&What::Note { path: "b.md".into(), new: false, deleted: false }));
-        assert!(of_app.contains(&&What::Task { id: 1, title: "Bauen".into(), state: TaskState::Open }));
+        assert!(of_app.contains(&&What::Task { id: 1, title: "Build it".into(), state: TaskState::Open }));
 
         let graph = graph::build(db.graph(&anna, Some("app")).unwrap());
         assert_eq!((graph.nodes.len(), graph.links.len()), (2, 1));

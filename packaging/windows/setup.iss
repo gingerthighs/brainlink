@@ -41,15 +41,11 @@ CloseApplications=no
 RestartApplications=no
 
 [Languages]
-Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-de.Autostart=Mit Windows starten (empfohlen)
 en.Autostart=Start with Windows (recommended)
-de.Agents=Claude Code, Codex und OpenCode jetzt verbinden
 en.Agents=Connect Claude Code, Codex and OpenCode now
-de.Open=BrainLink öffnen
 en.Open=Open BrainLink
 
 [Tasks]

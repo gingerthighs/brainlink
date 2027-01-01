@@ -13,6 +13,7 @@ const ICONS = {
   gear: "M14 17H5M19 7h-9M14 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M4 7a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
   search: "M21 21l-4.34-4.34M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
   plus: "M5 12h14M12 5v14",
+  bulb: "M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4",
   invite: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M19 8L19 14M22 11L16 11",
   folder: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
   down: "M6 9l6 6 6-6",
@@ -79,7 +80,7 @@ export function avatar(handle, size = 32, about = {}) {
     return h("span", { class: `avatar${about.online ? " online" : ""}`, style, title: about.title ?? w.name }, w.name.slice(0, size < 30 ? 1 : 2));
   }
   const mark = h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: SHAPES[w.kind] ?? "M12 4l2.2 5.8L20 12l-5.8 2.2L12 20l-2.2-5.8L4 12l5.8-2.2z" }));
-  return h("span", { class: `avatar agent ${about.state ?? ""}`, style, title: about.title ?? `${w.name} von ${w.person}` }, mark);
+  return h("span", { class: `avatar agent ${about.state ?? ""}`, style, title: about.title ?? `${w.name} of ${w.person}` }, mark);
 }
 
 /// "Claude" with its person in small letters, or just the person.
@@ -109,20 +110,20 @@ export const goto = (address) => { location.hash = address; };
 export const empty = (sign, title, text, ...more) => h("div", { class: "empty" }, icon(sign, 30), h("h3", {}, title), h("p", {}, text), ...more);
 
 /// Shares of a whole: open, doing, blocked, done.
-export const STATES = { open: "Offen", doing: "In Arbeit", blocked: "Wartet", done: "Erledigt" };
+export const STATES = { open: "Open", doing: "In progress", blocked: "Waiting", done: "Done" };
 export function progress(tasks) {
   const [open, doing, stuck, done] = tasks, total = open + doing + stuck + done;
   const part = (n, kind) => (n ? h("i", { class: kind, style: { "flex-grow": n }, title: `${n} ${STATES[kind].toLowerCase()}` }) : "");
-  return h("div", { class: "progress", role: "img", "aria-label": `${done} von ${total} Aufgaben erledigt` },
+  return h("div", { class: "progress", role: "img", "aria-label": `${done} of ${total} tasks done` },
     total ? [part(done, "done"), part(doing, "doing"), part(stuck, "blocked"), part(open, "open")] : "");
 }
 
 /// Days as small bars, today on the right.
 export function bars(days) {
   const top = Math.max(4, ...days);
-  return h("div", { class: "bars", role: "img", "aria-label": "Aktivität der letzten drei Wochen" }, days.map((n, i) => {
-    const date = new Date(Date.now() - (days.length - 1 - i) * 864e5).toLocaleDateString("de", { day: "numeric", month: "short" });
-    return h("i", { class: n ? "" : "none", style: { height: `${n ? 18 + (82 * n) / top : 8}%` }, title: `${date}: ${n} ${n === 1 ? "Änderung" : "Änderungen"}` });
+  return h("div", { class: "bars", role: "img", "aria-label": "Activity of the last three weeks" }, days.map((n, i) => {
+    const date = new Date(Date.now() - (days.length - 1 - i) * 864e5).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    return h("i", { class: n ? "" : "none", style: { height: `${n ? 18 + (82 * n) / top : 8}%` }, title: `${date}: ${n} ${n === 1 ? "change" : "changes"}` });
   }));
 }
 
@@ -163,10 +164,10 @@ export async function copy(text) {
     document.execCommand("copy");
     area.remove();
   }
-  toast("Kopiert");
+  toast("Copied");
 }
 
-export const snippet = (text) => h("div", { class: "snippet" }, h("code", {}, text), button("", () => copy(text), { icon: "copy", title: "Kopieren", kind: "quiet" }));
+export const snippet = (text) => h("div", { class: "snippet" }, h("code", {}, text), button("", () => copy(text), { icon: "copy", title: "Copy", kind: "quiet" }));
 
 /// Open windows. They are painted again when something changes.
 export const dialogs = new Set();
@@ -176,7 +177,7 @@ export const dialogs = new Set();
 export function dialog(title, build, { wide = false, closed = () => {} } = {}) {
   const body = h("div", { class: "dialog-body" });
   const box = h("dialog", { class: wide ? "wide" : "", "aria-label": title },
-    h("header", {}, h("h2", {}, title), button("", () => close(), { icon: "x", title: "Schließen", kind: "quiet" })), body);
+    h("header", {}, h("h2", {}, title), button("", () => close(), { icon: "x", title: "Close", kind: "quiet" })), body);
   const close = () => box.close();
   const paint = () => render(body, build(close, paint));
   dialogs.add(paint);
@@ -195,7 +196,7 @@ export function dialog(title, build, { wide = false, closed = () => {} } = {}) {
 }
 
 export function confirm(title, text, label, run) {
-  dialog(title, (close) => [h("p", {}, text), h("footer", {}, button("Abbrechen", close),
+  dialog(title, (close) => [h("p", {}, text), h("footer", {}, button("Cancel", close),
     button(label, attempt(async () => { await run(); close(); }), { kind: "danger" }))]);
 }
 

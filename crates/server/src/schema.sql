@@ -142,6 +142,29 @@ CREATE TABLE IF NOT EXISTS tasks (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project, state);
 
+CREATE TABLE IF NOT EXISTS proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL REFERENCES projects(id),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  by TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  -- Somebody who did not wait for the votes.
+  decided_by TEXT,
+  task INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS proposals_project ON proposals(project, state);
+
+CREATE TABLE IF NOT EXISTS votes (
+  proposal INTEGER NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
+  user TEXT NOT NULL,
+  yes INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (proposal, user)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS claims (
   project TEXT NOT NULL REFERENCES projects(id),
   path TEXT NOT NULL,

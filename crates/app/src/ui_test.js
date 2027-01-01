@@ -46,122 +46,140 @@ async function visit(place, text) {
 
 async function run() {
   const invitation = await (await fetch("/invitation")).text();
-  await see("Willkommen bei BrainLink");
+  await see("Welcome to BrainLink");
   accessible();
   // People paste the whole message.
-  const code = await type("Einladung", `Hi, hier ist dein Code:\n\n${invitation}\n\nBis gleich!`);
-  await type("Wie soll dieser PC", "gaming-pc");
+  const code = await type("Invitation", `Hi, here is your code:\n\n${invitation}\n\nSee you soon!`);
+  await type("What should this PC", "gaming-pc");
   submit(code);
-  await see("Noch kein Projekt");
+  await see("No project yet");
   accessible();
 
   // A project, right where the projects are, and its folder.
-  await click("Neues Projekt");
-  submit(await type("Wie heißt es", "Mein Spiel"));
-  await see("ist angelegt");
-  await click("Ordner verbinden");
-  await see("So geht es los");
-  if (location.hash !== "#/p/mein-spiel") throw new Error(location.hash);
-  await see("Ordner ist verbunden");
-  await button("Weiteren Ordner wählen");
+  await click("New project");
+  submit(await type("What is it called", "My game"));
+  await see("is ready");
+  await click("Connect a folder");
+  await see("How to start");
+  if (location.hash !== "#/p/my-game") throw new Error(location.hash);
+  await see("Folder is connected");
+  await button("Choose another folder");
   accessible();
 
   // Somebody else joins.
-  await click("Einladen");
-  submit(await type("Wie heißt die Person", "Ben"));
-  await see("Einladung für Ben");
+  await click("Invite");
+  submit(await type("What is their name", "Ben"));
+  await see("Invitation for Ben");
   await until("code", () => front().querySelector("code")?.textContent.startsWith("brain1"));
   accessible();
   await close();
 
   // Chat. Foreign text stays text.
-  await visit("#/p/mein-spiel/chat", "Noch still hier");
-  press(await type("Nachricht", "Hallo **zusammen** ✅ <img src=x onerror=alert(1)>"), "Enter");
+  await visit("#/p/my-game/chat", "Still quiet here");
+  press(await type("Message", "Hello **everyone** ✅ <img src=x onerror=alert(1)>"), "Enter");
   // The list of topics shows it too, and sometimes earlier.
   const message = await until("message", () => document.querySelector(".thread strong")?.closest("p"));
-  if (message.textContent !== "Hallo zusammen ✅ <img src=x onerror=alert(1)>" || document.querySelector(".thread img")) throw new Error(`message is not text: ${message.innerHTML}`);
-  await type("Nachricht", "@a");
+  if (message.textContent !== "Hello everyone ✅ <img src=x onerror=alert(1)>" || document.querySelector(".thread img")) throw new Error(`message is not text: ${message.innerHTML}`);
+  await type("Message", "@a");
   await until("suggestion", () => all("[role=option]").some((e) => named(e).includes("@anna")));
-  await type("Nachricht", "");
+  await type("Message", "");
 
   // Notes: write, link, change from outside, history, delete.
-  await visit("#/p/mein-spiel/notizen", "Noch keine Notizen");
-  await click("Neue Notiz");
-  await type("Ordner", "ideen");
-  submit(await type("Titel", "Level eins"));
-  await see("Level eins");
-  await click("Bearbeiten");
-  const text = await type("Text der Notiz", "# Level eins\n\nBeginnt im [[wald]].\n");
+  await visit("#/p/my-game/notes", "No notes yet");
+  await click("New note");
+  await type("Folder", "ideas");
+  submit(await type("Title", "Level one"));
+  await see("Level one");
+  await click("Edit");
+  const text = await type("Text of the note", "# Level one\n\nStarts in the [[forest]].\n");
   press(text, "s", { ctrlKey: true });
-  await see("Gespeichert");
-  await see("Beginnt im wald.");
+  await see("Saved");
+  await see("Starts in the forest.");
   accessible();
   // Changes in quick succession become one version, so wait for this one.
   await until("first version", () => all(".rail button").length);
   await fetch("/outside");
-  await see("Jetzt am Strand");
+  await see("Now at the beach");
   await until("two versions", () => all(".rail button").length >= 2);
-  await click("Mehr zur Notiz");
-  await click("Verlauf ansehen");
+  await click("More about the note");
+  await click("Show history");
   await until("difference", () => front().querySelector(".diff .minus"));
   accessible();
   await close();
 
   // The map knows the note, and opens it.
-  await visit("#/p/mein-spiel/karte", "1 Notiz");
+  await visit("#/p/my-game/map", "1 note");
 
   // Tasks.
-  await visit("#/p/mein-spiel/aufgaben", "Nichts offen");
-  await click("Neue Aufgabe");
-  submit(await type("Neue Aufgabe", "Level bauen"));
-  await click("Level bauen");
-  await see("Aufgabe #1");
+  await visit("#/p/my-game/tasks", "Nothing open");
+  await click("New task");
+  submit(await type("New task", "Build a level"));
+  await click("Build a level");
+  await see("Task #1");
   accessible();
-  const state = front().querySelector("select[aria-label=Stand]");
+  const state = front().querySelector("select[aria-label=State]");
   state.value = "done";
   state.dispatchEvent(new Event("change", { bubbles: true }));
   await until("done", () => document.querySelector(".column.done .task-card"));
   await close();
 
-  await visit("#/p/mein-spiel/notizen/ideen/level-eins.md", "Jetzt am Strand");
-  await click("Mehr zur Notiz");
-  await click("Löschen");
-  await click("Löschen");
-  await see("Noch keine Notizen");
+  // Somebody suggests something, and votes on it later. Alone, one vote decides.
+  await visit("#/p/my-game/proposals", "No proposals yet");
+  await click("Suggest something");
+  await type("What is it good for", "Bosses are **fun**.");
+  const idea = await type("What do you suggest", "Add a boss");
+  front().querySelector("input[type=checkbox]").click();
+  accessible();
+  submit(idea);
+  await see("0 for, 0 against. It takes 1 of 1.");
+  await visit("#/", "Your vote is missing.");
+  await click("Add a boss");
+  await click("Yes, build it");
+  await see("Accepted. It is now task #2.");
+  await gone("Yes, build it");
+  await click("Task #2");
+  await see("From a proposal, accepted with 1 for and 0 against.");
+  await close();
+
+  await visit("#/p/my-game/notes/ideas/level-one.md", "Now at the beach");
+  await click("More about the note");
+  await click("Delete");
+  await click("Delete");
+  await see("No notes yet");
 
   // What happened is on the first page, and the quick search finds it.
-  await visit("#/", "Was zuletzt passiert ist");
-  await see("Level bauen");
+  await visit("#/", "What happened lately");
+  await see("Build a level");
   press(document.body, "k", { ctrlKey: true });
-  await type("Suchen oder springen", "level b");
-  await until("hit", () => all("[role=option]").some((e) => named(e).includes("Level bauen")));
+  await type("Search or jump", "a level");
+  await until("hit", () => all("[role=option]").some((e) => named(e).includes("Build a level")));
   accessible();
   press(front(), "Enter");
-  await see("Aufgabe #1");
+  await see("Task #1");
   await close();
 
   await visit("#/team", "gaming-pc");
-  await visit("#/einstellungen", "Agents auf diesem PC");
-  await until("agent", () => all("button").some((e) => named(e) === "Trennen"));
-  await click("Dunkel");
+  await visit("#/settings", "Agents on this PC");
+  await until("agent", () => all("button").some((e) => named(e) === "Disconnect"));
+  await click("Dark");
   await until("dark", () => document.documentElement.dataset.theme === "dark");
-  await click("Hell");
+  await click("Light");
   await until("light", () => document.documentElement.dataset.theme === "light");
 
   // The title bar of the app comes and goes, and its buttons have names.
   if (all(".title-bar").length) throw new Error("the title bar is there without being asked for");
-  await click("Von BrainLink");
-  await until("title bar", () => all(".title-bar button").length === 3 && all(".title-bar span").some((e) => e.textContent.includes("Einstellungen")));
+  await click("From BrainLink");
+  await until("title bar", () => all(".title-bar button").length === 3 && all(".title-bar span").some((e) => e.textContent.includes("Settings")));
   accessible();
   // However narrow the window is, nobody loses the button that closes it.
   document.documentElement.style.width = "420px";
-  const edge = (await button("Fenster schließen")).getBoundingClientRect().right;
+  const edge = (await button("Close window")).getBoundingClientRect().right;
   if (edge > 420) throw new Error(`the title bar ends at ${edge} of 420 pixels`);
   document.documentElement.style.width = "";
-  await click("Vom System");
+  await click("From the system");
   await until("no title bar", () => !all(".title-bar").length);
-  await visit("#/privat", "Noch keine privaten Nachrichten");
-  await gone("Gespeichert");
+  await visit("#/messages", "No private messages yet");
+  await gone("Saved");
 }
 
 const problems = [];

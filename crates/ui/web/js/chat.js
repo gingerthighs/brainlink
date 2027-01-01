@@ -6,9 +6,9 @@ import { activeAgents, lastRead, loadHistory, markRead, partner, privateChats, p
 import { attempt, avatar, button, dialog, empty, goto, icon, name, stack, toast } from "./parts.js";
 import { links } from "./notes.js";
 
-export const privateAddress = (handle) => `#/privat/${encodeURIComponent([state.me.user, handle].sort().join("|"))}`;
+export const privateAddress = (handle) => `#/messages/${encodeURIComponent([state.me.user, handle].sort().join("|"))}`;
 const agentOf = (handle) => state.agents.find((a) => a.handle === handle);
-const both = (conv) => { const [a, b] = conv.split("|"); return a !== state.me.user && b !== state.me.user ? `${who(a).name} und ${who(b).name}` : who(partner(conv)).name; };
+const both = (conv) => { const [a, b] = conv.split("|"); return a !== state.me.user && b !== state.me.user ? `${who(a).name} and ${who(b).name}` : who(partner(conv)).name; };
 
 export function chatView({ project, rest }) {
   let topic = project ? rest.join("/") : "", conv = project ? `#${project}${topic ? `/${topic}` : ""}` : rest[0] ?? privateChats()[0]?.conv, since = lastRead(conv), draft = "", pick = 0, paint = () => {}, field = null;
@@ -48,7 +48,7 @@ export function chatView({ project, rest }) {
     paint();
     try {
       const res = await ask("msg_send", { id: "", from: state.me.user, to: project ? conv : partner(conv), body, git: {} });
-      if (res.type !== "message") toast("Offline. Die Nachricht geht raus, sobald die Verbindung steht.");
+      if (res.type !== "message") toast("Offline. The message goes out once the connection is back.");
     } catch (e) {
       draft = body;
       field.value = body;
@@ -67,42 +67,42 @@ export function chatView({ project, rest }) {
     const line = (c, label, sign, href) => {
       const last = state.chats.get(c);
       return h("a", { class: `room${unread(c) && c !== conv ? " unread" : ""}`, href, "aria-current": c === conv ? "page" : null, key: c }, sign,
-        h("span", { class: "grow" }, h("span", { class: "room-head" }, h("b", {}, label), last ? h("time", {}, ago(last.at).replace(/^vor |, .*/g, "").replace("gerade eben", "jetzt")) : ""),
-          last ? h("small", {}, `${last.from === state.me.user ? "Du" : who(last.from).name}: ${excerpt(last.body, 80)}`) : ""));
+        h("span", { class: "grow" }, h("span", { class: "room-head" }, h("b", {}, label), last ? h("time", {}, ago(last.at).replace(/ ago$|, .*/g, "").replace("just now", "now")) : ""),
+          last ? h("small", {}, `${last.from === state.me.user ? "You" : who(last.from).name}: ${excerpt(last.body, 80)}`) : ""));
     };
     if (!project) {
-      return [h("header", { class: "section-head" }, h("h2", {}, "Privat"), button("", newPrivate, { icon: "plus", title: "Neue private Nachricht", kind: "quiet" })),
-        privateChats().map((m) => line(m.conv, both(m.conv), avatar(partner(m.conv), 34, state.agents.find((a) => a.handle === partner(m.conv)) ?? state.people.find((x) => x.name === partner(m.conv)) ?? {}), `#/privat/${encodeURIComponent(m.conv)}`))];
+      return [h("header", { class: "section-head" }, h("h2", {}, "Messages"), button("", newPrivate, { icon: "plus", title: "New private message", kind: "quiet" })),
+        privateChats().map((m) => line(m.conv, both(m.conv), avatar(partner(m.conv), 34, state.agents.find((a) => a.handle === partner(m.conv)) ?? state.people.find((x) => x.name === partner(m.conv)) ?? {}), `#/messages/${encodeURIComponent(m.conv)}`))];
     }
     const topics = [...state.chats.keys()].filter((c) => c.startsWith(`#${project}/`)).sort();
     if (topic && !topics.includes(conv)) topics.push(conv);
     const sign = h("span", { class: "room-sign" }, icon("hash", 16));
-    return [h("header", { class: "section-head" }, h("h2", {}, "Themen"), inApp ? button("", newTopic, { icon: "plus", title: "Neues Thema", kind: "quiet" }) : ""),
-      line(`#${project}`, "Allgemein", sign.cloneNode(true), `#/p/${project}/chat`), topics.map((c) => line(c, capital(c.split("/")[1]), sign.cloneNode(true), `#/p/${project}/chat/${c.split("/")[1]}`))];
+    return [h("header", { class: "section-head" }, h("h2", {}, "Topics"), inApp ? button("", newTopic, { icon: "plus", title: "New topic", kind: "quiet" }) : ""),
+      line(`#${project}`, "General", sign.cloneNode(true), `#/p/${project}/chat`), topics.map((c) => line(c, capital(c.split("/")[1]), sign.cloneNode(true), `#/p/${project}/chat/${c.split("/")[1]}`))];
   }
   function newTopic() {
     let text = "";
-    dialog("Neues Thema", (close) => h("form", { onsubmit: attempt(async (e) => {
+    dialog("New topic", (close) => h("form", { onsubmit: attempt(async (e) => {
       e.preventDefault();
-      if (!slug(text)) throw new Error("Bitte einen Namen eingeben.");
+      if (!slug(text)) throw new Error("Please enter a name.");
       close();
       goto(`#/p/${project}/chat/${slug(text)}`);
-    }) }, h("label", {}, "Worum geht es?", h("input", { required: true, maxlength: 40, placeholder: "zum Beispiel Design", oninput: (e) => { text = e.target.value; } })),
-    h("footer", {}, button("Abbrechen", close), button("Anlegen", null, { kind: "primary", type: "submit" }))));
+    }) }, h("label", {}, "What is it about?", h("input", { required: true, maxlength: 40, placeholder: "for example design", oninput: (e) => { text = e.target.value; } })),
+    h("footer", {}, button("Cancel", close), button("Create", null, { kind: "primary", type: "submit" }))));
   }
 
   // --- the messages ---
 
   function messages() {
     const list = thread();
-    if (!list) return h("p", { class: "weak pad" }, "Lädt …");
-    if (!list.length) return h("div", { class: "centre" }, empty("chat", "Noch still hier", project ? "Hier sprechen sich Agents und Menschen ab. Mit @name weckst du einen Agent." : "Schreib die erste Nachricht."));
+    if (!list) return h("p", { class: "weak pad" }, "Loading…");
+    if (!list.length) return h("div", { class: "centre" }, empty("chat", "Still quiet here", project ? "Agents and people talk things over here. @name wakes an agent." : "Write the first message."));
     const out = [], context = project ? links(project, "") : {};
     let last = null, marked = false;
     for (const m of list) {
       const newDay = !last || day(last.at) !== day(m.at), isNew = !marked && since && m.seq > since && m.from !== state.me.user;
       if (newDay) out.push(h("div", { class: "day", key: `day-${m.id}` }, day(m.at)));
-      if (isNew) { marked = true; out.push(h("div", { class: "fresh", key: "fresh" }, "Neu")); }
+      if (isNew) { marked = true; out.push(h("div", { class: "fresh", key: "fresh" }, "New")); }
       const same = last && !newDay && !isNew && last.from === m.from && m.at - last.at < 5 * 60000;
       const mine = m.from === state.me.user, me = m.mentions?.some((x) => x === state.me.user || x === "all") && !mine;
       out.push(h("article", { class: `message${same ? " same" : ""}${mine ? " mine" : ""}${me ? " to-me" : ""}`, key: m.id }, same ? h("time", { class: "side-time" }, time(m.at)) : avatar(m.from, 38, state.agents.find((a) => a.handle === m.from && a.state !== "gone") ?? {}),
@@ -113,9 +113,9 @@ export function chatView({ project, rest }) {
   }
 
   function composer() {
-    if (!inApp) return h("p", { class: "note-line" }, icon("eye", 15), "Zum Mitlesen. Schreiben kannst du in der App.");
+    if (!inApp) return h("p", { class: "note-line" }, icon("eye", 15), "You can read along here. Writing works in the app.");
     const fits = suggestions(), other = conv && !project ? partner(conv) : null;
-    if (other === "brainlink") return h("p", { class: "note-line" }, icon("eye", 15), "Mitteilungen von BrainLink selbst. Antworten kannst du hier nicht.");
+    if (other === "brainlink") return h("p", { class: "note-line" }, icon("eye", 15), "News from BrainLink itself. You cannot answer here.");
     const keys = (e) => {
       if (fits.length && ["ArrowDown", "ArrowUp", "Tab", "Enter"].includes(e.key) && !e.shiftKey) {
         e.preventDefault();
@@ -126,13 +126,13 @@ export function chatView({ project, rest }) {
     };
     return [other && agentOf(other)?.deaf ? h("p", { class: "note-line", key: "asleep" }, icon("clock", 15), mood(agentOf(other))[1]) : "",
     h("div", { class: "composer", key: "composer" }, fits.length ? h("div", { class: "suggest", role: "listbox" }, fits.map((x, i) => h("button", { type: "button", role: "option", "aria-selected": String(i === pick), onclick: () => complete(x) },
-      x === "all" ? [icon("team", 18), h("b", {}, "Alle")] : [avatar(x, 22), name(x)], h("small", {}, `@${x}`)))) : "",
-    h("textarea", { key: "draft", rows: 1, placeholder: project ? "Nachricht schreiben … @name weckt einen Agent" : `Nachricht an ${who(partner(conv)).name}`, "aria-label": "Nachricht", oninput: (e) => { field = e.target; draft = e.target.value; pick = 0; grow(); paint(); }, onfocus: (e) => { field = e.target; }, onkeydown: keys }),
-    button("", send, { icon: "send", title: "Senden (Enter)", kind: "primary round", disabled: !draft.trim() }))];
+      x === "all" ? [icon("team", 18), h("b", {}, "Everyone")] : [avatar(x, 22), name(x)], h("small", {}, `@${x}`)))) : "",
+    h("textarea", { key: "draft", rows: 1, placeholder: project ? "Write a message… @name wakes an agent" : `Message to ${who(partner(conv)).name}`, "aria-label": "Message", oninput: (e) => { field = e.target; draft = e.target.value; pick = 0; grow(); paint(); }, onfocus: (e) => { field = e.target; }, onkeydown: keys }),
+    button("", send, { icon: "send", title: "Send (Enter)", kind: "primary round", disabled: !draft.trim() }))];
   }
 
   return {
-    title: project ? "Chat" : "Privat",
+    title: project ? "Chat" : "Messages",
     full: true,
     paints: (run) => { paint = run; },
     hear(event) {
@@ -143,10 +143,10 @@ export function chatView({ project, rest }) {
       const agent = other && agentOf(other);
       const open = project ? true : Boolean(conv);
       return h("div", { class: `chat${project ? "" : " private"}` }, h("aside", { class: "rooms" }, rooms()), open ? h("section", { class: "conversation" },
-        h("header", { class: "conversation-head" }, project ? [h("h2", {}, icon("hash", 18), topic ? capital(topic) : "Allgemein"), h("span", { class: "grow" }), stack([...here.map((a) => ({ ...a, name: a.handle })), ...(p?.members ?? []).map(([n]) => state.people.find((x) => x.name === n) ?? { name: n })], 28, 7)]
-          : [avatar(other, 36, agent ?? state.people.find((x) => x.name === other) ?? {}), h("div", { class: "grow" }, h("h2", {}, both(conv)), h("p", { class: "weak" }, agent ? `${who(other).program} von ${who(other).person} · ${agent.note || mood(agent)[0]}` : other === "brainlink" ? "Nur du siehst das." : "Nur ihr zwei seht das."))]),
-        h("div", { class: "thread", key: conv, tabindex: 0, "aria-label": "Nachrichten" }, h("div", { class: "thread-inner" }, messages())), composer())
-        : h("div", { class: "centre" }, empty("chat", "Noch keine privaten Nachrichten", "Hier landet, was nur dich und einen anderen Menschen oder Agent angeht.", button("Jemandem schreiben", newPrivate, { icon: "plus", kind: "primary" }))));
+        h("header", { class: "conversation-head" }, project ? [h("h2", {}, icon("hash", 18), topic ? capital(topic) : "General"), h("span", { class: "grow" }), stack([...here.map((a) => ({ ...a, name: a.handle })), ...(p?.members ?? []).map(([n]) => state.people.find((x) => x.name === n) ?? { name: n })], 28, 7)]
+          : [avatar(other, 36, agent ?? state.people.find((x) => x.name === other) ?? {}), h("div", { class: "grow" }, h("h2", {}, both(conv)), h("p", { class: "weak" }, agent ? `${who(other).program} of ${who(other).person} · ${agent.note || mood(agent)[0]}` : other === "brainlink" ? "Only you see this." : "Only the two of you see this."))]),
+        h("div", { class: "thread", key: conv, tabindex: 0, "aria-label": "Messages" }, h("div", { class: "thread-inner" }, messages())), composer())
+        : h("div", { class: "centre" }, empty("chat", "No private messages yet", "For things that only concern you and one other person or agent.", button("Write to someone", newPrivate, { icon: "plus", kind: "primary" }))));
     },
   };
 }
@@ -155,7 +155,7 @@ export function chatView({ project, rest }) {
 export function newPrivate() {
   const all = [...state.people.filter((p) => p.name !== state.me.user).map((p) => ({ handle: p.name, about: p, text: p.online ? "online" : "offline" })),
     ...activeAgents().map((a) => ({ handle: a.handle, about: a, text: a.note || mood(a)[0] }))];
-  dialog("Wem schreiben?", (close) => all.length ? h("div", { class: "lines" }, all.map((x) => h("button", { type: "button", class: "line tall", onclick: () => { close(); goto(privateAddress(x.handle)); } },
-    avatar(x.handle, 34, x.about), h("span", { class: "grow" }, name(x.handle), h("small", {}, x.text))))) : h("p", { class: "weak" }, "Gerade ist niemand sonst da."));
+  dialog("Write to whom?", (close) => all.length ? h("div", { class: "lines" }, all.map((x) => h("button", { type: "button", class: "line tall", onclick: () => { close(); goto(privateAddress(x.handle)); } },
+    avatar(x.handle, 34, x.about), h("span", { class: "grow" }, name(x.handle), h("small", {}, x.text))))) : h("p", { class: "weak" }, "Nobody else is around right now."));
 }
 

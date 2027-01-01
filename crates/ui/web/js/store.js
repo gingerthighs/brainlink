@@ -15,6 +15,8 @@ export const state = {
   agents: [],
   devices: [],
   tasks: new Map(),
+  /// By project. A project is missing if the server does not know proposals.
+  proposals: new Map(),
   claims: new Map(),
   chats: new Map(),
   history: new Map(),
@@ -49,14 +51,14 @@ const keepLast = calm(() => {
   if (!inApp || !state.me.connected) return;
   const { people, moments, devices, graph } = state;
   try {
-    localStorage.setItem(LAST, JSON.stringify({ user: state.me.user, people, moments, devices, graph, beats: [...state.beats], tasks: [...state.tasks] }));
+    localStorage.setItem(LAST, JSON.stringify({ user: state.me.user, people, moments, devices, graph, beats: [...state.beats], tasks: [...state.tasks], proposals: [...state.proposals] }));
   } catch { /* more than the storage holds */ }
 }, 3000);
 function recall() {
   const last = JSON.parse(localStorage.getItem(LAST) ?? "null");
   if (last?.user !== state.me.user) return;
   const { people, moments, devices, graph } = last;
-  Object.assign(state, { people, moments, devices, graph, beats: new Map(last.beats), tasks: new Map(last.tasks) });
+  Object.assign(state, { people, moments, devices, graph, beats: new Map(last.beats), tasks: new Map(last.tasks), proposals: new Map(last.proposals) });
 }
 
 export const isOnline = () => state.online !== false && state.me.connected !== false;
@@ -117,7 +119,7 @@ export async function load() {
   spreadTones(state.people.map((p) => p.name));
   state.phase = "ready";
   changed();
-  await Promise.all([loadGraph(), ...state.projects.map((p) => loadTasks(p.id)), ...state.projects.map((p) => loadClaims(p.id)),
+  await Promise.all([loadGraph(), ...state.projects.map((p) => loadTasks(p.id)), ...state.projects.map((p) => loadClaims(p.id)), ...state.projects.map((p) => loadProposals(p.id)),
     ...[...state.history.keys()].map(loadHistory)]);
   changed();
   keepLast();
@@ -142,6 +144,12 @@ export async function loadGraph() {
 export async function loadTasks(project) {
   const res = await quiet(ask("task_list", { project, include_done: true }));
   if (res) state.tasks.set(project, res.tasks);
+}
+
+export async function loadProposals(project) {
+  const res = await quiet(ask("proposal_list", { project }));
+  if (res) state.proposals.set(project, res.proposals);
+  changed();
 }
 
 async function loadClaims(project) {
@@ -246,6 +254,10 @@ export function markRead(conv) {
   changed();
 }
 
+/// Whether a chat is with the reader. People see the private chats of their
+/// agents too, but nobody has to answer those.
+const withMe = (conv) => conv.startsWith("#") || conv.split("|").includes(state.me.user);
+export const unreadPrivate = () => privateChats().filter((m) => withMe(m.conv) && unread(m.conv)).length;
 export const privateChats = () => [...state.chats.values()].filter((m) => !m.conv.startsWith("#")).sort((a, b) => b.seq - a.seq);
 /// The other side of a private chat.
 export function partner(conv) {
@@ -262,27 +274,34 @@ export const mayManage = (p) => state.me.owner || p?.access === "admin";
 const PATIENCE = 30 * 60000;
 /// Why a task does not get on without a person, or nothing.
 export function stuck(task) {
-  if (task.state === "blocked") return task.body.split("\n").filter(Boolean).at(-1)?.replace(/^\[[^\]]+\]\s*/, "") || "Kommt allein nicht weiter.";
+  if (task.state === "blocked") return task.body.split("\n").filter(Boolean).at(-1)?.replace(/^\[[^\]]+\]\s*/, "") || "Cannot go on alone.";
   if (task.state === "done") return "";
-  if (task.assignee && !task.assignee.includes("/")) return task.assignee === state.me.user ? "Diese Aufgabe ist für dich." : "";
+  if (task.assignee && !task.assignee.includes("/")) return task.assignee === state.me.user ? "This task is for you." : "";
   // Everybody looks after their own tasks. The page of the server shows all.
   const mine = !state.me.user || [task.by, task.assignee].some((x) => x?.split("/")[0] === state.me.user);
   if (!mine || Date.now() - task.updated < PATIENCE) return "";
   const agent = state.agents.find((a) => a.handle === task.assignee);
   if (!task.assignee && project(task.project)?.deal === false) return "";
-  if (!task.assignee) return "Seit einer Weile frei, aber kein Agent kann sie übernehmen.";
+  if (!task.assignee) return "Free for a while, but no agent can take it.";
   if (agent?.state === "working") return "";
-  return task.state === "doing" ? `„${who(task.assignee).name}“ hat aufgehört, ohne sie abzuschließen.` : `„${who(task.assignee).name}“ hat nicht angefangen.`;
+  return task.state === "doing" ? `“${who(task.assignee).name}” stopped without finishing it.` : `“${who(task.assignee).name}” did not start.`;
 }
 
 /// Every task that waits for a person.
 export const blocked = () => [...state.tasks.values()].flat().filter(stuck);
 
-/// What waits for a person: stuck tasks, and messages to the reader.
+/// Whether the reader is for a proposal, or nothing.
+export const myVote = (p) => p.votes.find(([user]) => user === state.me.user)?.[1];
+/// Proposals that wait for the vote of the reader.
+export const undecided = (id) => [...state.proposals.values()].flat()
+  .filter((p) => p.state === "open" && (!id || p.project === id) && mayEdit(project(p.project)) && myVote(p) == null);
+
+/// What waits for a person: stuck tasks, messages to the reader, and votes.
 export function waiting() {
-  const mine = [...state.chats.values()].filter((m) => unread(m.conv) && inApp
+  const mine = [...state.chats.values()].filter((m) => unread(m.conv) && withMe(m.conv) && inApp
     && (!m.conv.startsWith("#") || m.mentions?.some((x) => x === state.me.user || x === "all")));
-  return [...mine.map((message) => ({ message, at: message.at })), ...blocked().map((task) => ({ task, at: task.updated }))]
+  return [...mine.map((message) => ({ message, at: message.at })), ...blocked().map((task) => ({ task, at: task.updated })),
+    ...undecided().map((proposal) => ({ proposal, at: proposal.created }))]
     .sort((a, b) => b.at - a.at);
 }
 

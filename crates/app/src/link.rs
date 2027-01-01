@@ -21,13 +21,13 @@ pub fn call(client: &mut Option<Client>, req: &LocalReq) -> Result<LocalRes, Str
             _ => *client = None,
         }
     }
-    Err("Der Hintergrunddienst antwortet nicht.".into())
+    Err("The background service does not answer.".into())
 }
 
 pub fn status(client: &mut Option<Client>) -> Result<Status, String> {
     match call(client, &LocalReq::Status)? {
         LocalRes::Status(status) => Ok(status),
-        _ => Err("Der Hintergrunddienst antwortet nicht.".into()),
+        _ => Err("The background service does not answer.".into()),
     }
 }
 
@@ -36,8 +36,8 @@ fn connect() -> Result<Client, String> {
         return Ok(client);
     }
     let started = command().arg("start").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    started.map_err(|e| format!("Der Hintergrunddienst lässt sich nicht starten: {e}"))?;
-    Client::connect().map_err(|e| format!("Der Hintergrunddienst läuft nicht: {e}"))
+    started.map_err(|e| format!("The background service could not be started: {e}"))?;
+    Client::connect().map_err(|e| format!("The background service is not running: {e}"))
 }
 
 pub fn start_service() {

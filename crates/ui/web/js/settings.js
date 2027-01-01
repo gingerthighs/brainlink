@@ -46,13 +46,13 @@ export async function checkUpdate(loud) {
     } else {
       state.server = await ask("server");
       const res = await fetch(`https://api.github.com/repos/${state.server.repo}/releases/latest`);
-      if (!res.ok) throw new Error("GitHub antwortet nicht.");
+      if (!res.ok) throw new Error("GitHub does not answer.");
       const release = await res.json(), version = release.tag_name.replace(/^v/, "");
       state.update = { state: newer(version, state.server.version) ? "new" : "current", version, url: release.html_url };
     }
   } catch (e) {
     state.update = { state: "unknown" };
-    if (loud) toast(`Nach Updates suchen ging nicht: ${e.message}`, true);
+    if (loud) toast(`Could not look for updates: ${e.message}`, true);
   }
   changed();
 }
@@ -69,8 +69,8 @@ export const installUpdate = attempt(async () => {
   }
 });
 
-const size = (bytes) => (bytes > 1e6 ? `${(bytes / 1e6).toLocaleString("de", { maximumFractionDigits: 1 })} MB` : `${Math.ceil(bytes / 1e3)} KB`);
-const since = (seconds) => (seconds > 172800 ? `${Math.floor(seconds / 86400)} Tagen` : seconds > 7200 ? `${Math.floor(seconds / 3600)} Stunden` : `${Math.max(1, Math.floor(seconds / 60))} Minuten`);
+const size = (bytes) => (bytes > 1e6 ? `${(bytes / 1e6).toLocaleString("en", { maximumFractionDigits: 1 })} MB` : `${Math.ceil(bytes / 1e3)} KB`);
+const since = (seconds) => (seconds > 172800 ? `${Math.floor(seconds / 86400)} days` : seconds > 7200 ? `${Math.floor(seconds / 3600)} hours` : `${Math.max(1, Math.floor(seconds / 60))} minutes`);
 
 // --- the page -----------------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ export function settingsView() {
     paint();
     try {
       await local("setup", { agent: id, remove: !on });
-      toast(on ? `${AGENTS[id]} ist verbunden. Laufende Sitzungen einmal neu starten.${id === "codex" ? " In Codex einmal /hooks öffnen und erlauben." : ""}` : `${AGENTS[id]} ist getrennt.`);
+      toast(on ? `${AGENTS[id]} is connected. Restart running sessions once.${id === "codex" ? " Open /hooks in Codex once and allow them." : ""}` : `${AGENTS[id]} is disconnected.`);
     } finally {
       busy = "";
       await loadAgents();
@@ -98,29 +98,29 @@ export function settingsView() {
 
   function version() {
     const u = state.update, now = inApp ? state.me.version : state.server?.version;
-    const text = { checking: "Sucht nach Updates …", current: "Du hast die neueste Version.", new: `Version ${u.version} ist da.`, installing: `Version ${u.version} wird installiert …`, unknown: "Ob es ein Update gibt, ließ sich nicht prüfen." }[u.state];
+    const text = { checking: "Looking for updates…", current: "You have the newest version.", new: `Version ${u.version} is available.`, installing: `Installing version ${u.version}…`, unknown: "Could not check for updates." }[u.state];
     return h("section", { class: `card${u.state === "new" ? " glow" : ""}` }, h("h2", {}, "Version"),
-      row(`BrainLink ${now ?? "…"}`, [text, u.state === "new" ? [" ", outside(u.url, "Was ist neu?")] : ""],
-        u.state === "new" && inApp ? button("Jetzt aktualisieren", installUpdate, { icon: "update", kind: "primary" })
-          : button("Nach Updates suchen", () => checkUpdate(true), { disabled: u.state === "checking" || u.state === "installing" })),
-      u.state === "new" && !inApp ? [h("p", {}, "In Arcane, Portainer und Co. auf „Aktualisieren“ klicken, oder im Ordner mit der ", h("code", {}, "docker-compose.yml"), ":"), snippet("docker compose pull && docker compose up -d")] : "");
+      row(`BrainLink ${now ?? "…"}`, [text, u.state === "new" ? [" ", outside(u.url, "What is new?")] : ""],
+        u.state === "new" && inApp ? button("Update now", installUpdate, { icon: "update", kind: "primary" })
+          : button("Check for updates", () => checkUpdate(true), { disabled: u.state === "checking" || u.state === "installing" })),
+      u.state === "new" && !inApp ? [h("p", {}, "Click “Update” in Arcane, Portainer and the like, or in the folder with ", h("code", {}, "docker-compose.yml"), ":"), snippet("docker compose pull && docker compose up -d")] : "");
   }
 
   return {
-    title: "Einstellungen",
+    title: "Settings",
     paints: (run) => { paint = run; },
-    render: () => h("div", { class: "page narrow" }, h("header", { class: "page-head" }, h("h1", {}, "Einstellungen")),
-      h("section", { class: "card" }, h("h2", {}, "Aussehen"), row("Farben", null, segmented({ auto: "Wie das System", light: "Hell", dark: "Dunkel" }, theme(), setTheme, "Farben")),
-        inApp ? row("Titelleiste", "Beim Umschalten öffnet sich das Fenster kurz neu.", segmented({ system: "Vom System", own: "Von BrainLink" }, frame(), (value) => attempt(() => setFrame(value))(), "Titelleiste")) : ""),
+    render: () => h("div", { class: "page narrow" }, h("header", { class: "page-head" }, h("h1", {}, "Settings")),
+      h("section", { class: "card" }, h("h2", {}, "Look"), row("Colours", null, segmented({ auto: "Like the system", light: "Light", dark: "Dark" }, theme(), setTheme, "Colours")),
+        inApp ? row("Title bar", "The window opens again when you switch.", segmented({ system: "From the system", own: "From BrainLink" }, frame(), (value) => attempt(() => setFrame(value))(), "Title bar")) : ""),
       inApp ? [
-        h("section", { class: "card" }, h("h2", {}, "Agents auf diesem PC"), h("p", { class: "weak" }, "Verbundene Agents lesen und schreiben hier von selbst mit."),
-          agents == null ? h("div", { class: "skeleton" }) : agents.length ? agents.map((a) => row(AGENTS[a.id] ?? a.id, a.connected ? "verbunden" : a.found ? "gefunden, noch nicht verbunden" : "nicht installiert",
-            a.found || a.connected ? button(a.connected ? "Trennen" : "Verbinden", connect(a.id, !a.connected), { kind: a.connected ? "" : "primary", disabled: busy === a.id }) : "")) : h("p", { class: "weak" }, "Keinen bekannten Agent gefunden.")),
-        h("section", { class: "card" }, h("h2", {}, "Dieser PC"),
-          row(state.me.device, state.me.connected ? `verbunden${{ direct: ", direkt", relay: ", über einen Vermittler" }[state.me.path] ?? ""}${state.me.rtt_ms ? `, ${state.me.rtt_ms} ms` : ""}` : "offline, Änderungen werden nachgereicht", h("i", { class: `dot ${state.me.connected ? "live" : "blocked"}` })),
-          row("Ordner der Notizen", state.me.vault, button("Öffnen", attempt(() => local("open")), { icon: "folder" })))]
-        : h("section", { class: "card" }, h("h2", {}, "Server"), state.server ? [row("Läuft seit", since(state.server.uptime)), row("Datenbank", size(state.server.bytes))] : h("div", { class: "skeleton" }),
-          row("Passwort dieser Seite", ["Zeigen oder ändern auf dem Server mit ", h("code", {}, "docker exec brainlink brainlink-server password")]), row("Diese Seite", "In diesem Browser angemeldet.", button("Abmelden", forget, { icon: "logout" }))),
+        h("section", { class: "card" }, h("h2", {}, "Agents on this PC"), h("p", { class: "weak" }, "Connected agents read and write here by themselves."),
+          agents == null ? h("div", { class: "skeleton" }) : agents.length ? agents.map((a) => row(AGENTS[a.id] ?? a.id, a.connected ? "connected" : a.found ? "found, not connected yet" : "not installed",
+            a.found || a.connected ? button(a.connected ? "Disconnect" : "Connect", connect(a.id, !a.connected), { kind: a.connected ? "" : "primary", disabled: busy === a.id }) : "")) : h("p", { class: "weak" }, "Found no agent that BrainLink knows.")),
+        h("section", { class: "card" }, h("h2", {}, "This PC"),
+          row(state.me.device, state.me.connected ? `connected${{ direct: ", direct", relay: ", through a relay" }[state.me.path] ?? ""}${state.me.rtt_ms ? `, ${state.me.rtt_ms} ms` : ""}` : "offline, changes are sent later", h("i", { class: `dot ${state.me.connected ? "live" : "blocked"}` })),
+          row("Folder of the notes", state.me.vault, button("Open", attempt(() => local("open")), { icon: "folder" })))]
+        : h("section", { class: "card" }, h("h2", {}, "Server"), state.server ? [row("Running for", since(state.server.uptime)), row("Database", size(state.server.bytes))] : h("div", { class: "skeleton" }),
+          row("Password of this page", ["Show or change it on the server with ", h("code", {}, "docker exec brainlink brainlink-server password")]), row("This page", "Signed in with this browser.", button("Sign out", forget, { icon: "logout" }))),
       version()),
   };
 }

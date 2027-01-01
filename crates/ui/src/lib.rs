@@ -31,6 +31,7 @@ files![
     "js/notes.js",
     "js/map.js",
     "js/tasks.js",
+    "js/proposals.js",
     "js/people.js",
     "js/palette.js",
     "js/settings.js",

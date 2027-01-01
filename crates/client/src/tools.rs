@@ -109,6 +109,17 @@ pub fn definitions() -> Value {
             false
         ),
         tool(
+            "proposal",
+            "Ideas that people vote on. Suggest a feature or change nobody asked for instead of building it. add: title, text (what and why). list: what is up for a vote, and what was decided. Only people vote, in the app. An accepted proposal becomes a task, and you get a message.",
+            json!({
+                "action": {"type": "string", "enum": ["list", "add"]},
+                "title": text("For add: the idea in a few words"),
+                "text": text("What it is good for, and what it takes")
+            }),
+            &["action"],
+            false
+        ),
+        tool(
             "claim",
             "Reserve files before larger changes so others keep away. Files you edit are claimed automatically where hooks are installed.",
             json!({
@@ -249,6 +260,7 @@ pub async fn run(service: &Arc<Service>, caller: &Caller, name: &str, args: &Val
             }
         },
         "task" => task(service, &s, &who, args).await?,
+        "proposal" => proposal(service, &s, &who, args).await?,
         "claim" => claim(service, &s, &who, args).await?,
         other => bail!("unknown tool '{other}'"),
     };
@@ -312,6 +324,49 @@ async fn task(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> R
             // No need to tell the agent about its own change.
             service.update(&s.key, |s| s.told.extend([(t.id, t.updated)]));
             Ok(format!("Updated {}", task_line(service, &t, false)))
+        }
+        other => bail!("unknown action '{other}'"),
+    }
+}
+
+async fn proposal(service: &Arc<Service>, s: &Session, who: &str, args: &Value) -> Result<String> {
+    let project = s.project.clone();
+    let line = |p: &Proposal| {
+        let (yes, no) = p.count();
+        let state = match (p.state, p.task) {
+            (ProposalState::Open, _) => format!("open, {yes} for, {no} against, {} needed", p.needed()),
+            (ProposalState::Accepted, Some(task)) => format!("accepted, task #{task}"),
+            (ProposalState::Accepted, None) => "accepted".into(),
+            (ProposalState::Declined, _) => format!("declined, {yes} for, {no} against"),
+        };
+        let body = if p.body.is_empty() {
+            String::new()
+        } else {
+            format!("\n   {}", shorten(&p.body, 300).replace('\n', " / "))
+        };
+        format!("- {} [{state}] from {}{body}", p.title, service.address(&p.by))
+    };
+    match need(args, "action")? {
+        "list" => {
+            let Res::Proposals { proposals } = service.ask(&Req::ProposalList { project }).await? else {
+                bail!("unexpected answer")
+            };
+            if proposals.is_empty() {
+                return Ok("No proposals yet.".into());
+            }
+            Ok(proposals.iter().take(30).map(line).collect::<Vec<_>>().join("\n"))
+        }
+        "add" => {
+            let (title, body) = (need(args, "title")?, arg(args, "text").unwrap_or(""));
+            if let Some(found) = crate::secrets::find(&format!("{title}\n{body}")) {
+                bail!("not saved: the text contains a credential ({found})");
+            }
+            let req = Req::ProposalAdd { project, title: title.into(), body: body.into(), by: who.into() };
+            let Res::Proposal(p) = service.ask(&req).await? else { bail!("unexpected answer") };
+            Ok(format!(
+                "Suggested. People vote on it in the app, and you get a message once it is decided.\n{}",
+                line(&p)
+            ))
         }
         other => bail!("unknown action '{other}'"),
     }

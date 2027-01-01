@@ -12,10 +12,10 @@ export class Problem extends Error {
 }
 
 const SAY = {
-  "wrong password": "Das Passwort stimmt nicht.",
-  "too many attempts, please wait a minute": "Zu viele Versuche. Bitte eine Minute warten.",
-  "message is empty": "Die Nachricht ist leer.",
-  "this is not an invitation code": "Das ist kein gültiger Einladungscode.",
+  "wrong password": "That password is wrong.",
+  "too many attempts, please wait a minute": "Too many attempts. Please wait a minute.",
+  "message is empty": "The message is empty.",
+  "this is not an invitation code": "That is not a valid invitation code.",
 };
 
 // --- app ---------------------------------------------------------------------
@@ -69,14 +69,14 @@ const post = (path, body, signal) => fetch(path, {
   method: "POST",
   headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
   body: JSON.stringify(body),
-}).catch(() => { throw new Problem("Der Server ist gerade nicht erreichbar.", "offline"); });
+}).catch(() => { throw new Problem("The server cannot be reached right now.", "offline"); });
 
 async function web(op, fields) {
   const res = await post("/api", { op, ...fields });
   const data = await res.json();
   if (res.status === 401 && op !== "login") {
     forget();
-    throw new Problem("Bitte neu anmelden.", "denied");
+    throw new Problem("Please sign in again.", "denied");
   }
   if (!res.ok) throw new Problem(data.message, data.code);
   return data;

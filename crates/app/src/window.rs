@@ -93,7 +93,7 @@ pub fn run(place: &str) {
                     let mut saved = saved();
                     saved["frame"] = json!(if wanted { "own" } else { "system" });
                     let _ = std::fs::write(self::place(), saved.to_string());
-                    link::restart("#/einstellungen");
+                    link::restart("#/settings");
                     return *flow = ControlFlow::Exit;
                 }
                 Say::Frame(_) => {}
@@ -234,7 +234,7 @@ fn title_bar(window: &Window, dark: bool) {
 
 #[cfg(windows)]
 fn pick_folder(window: &Window) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title("Ordner des Projekts wählen").set_parent(window).pick_folder()
+    rfd::FileDialog::new().set_title("Choose the folder of the project").set_parent(window).pick_folder()
 }
 
 #[cfg(target_os = "linux")]
@@ -242,11 +242,11 @@ fn pick_folder(window: &Window) -> Option<PathBuf> {
     use gtk::prelude::*;
     use tao::platform::unix::WindowExtUnix;
     let dialog = gtk::FileChooserNative::new(
-        Some("Ordner des Projekts wählen"),
+        Some("Choose the folder of the project"),
         Some(window.gtk_window()),
         gtk::FileChooserAction::SelectFolder,
-        Some("Verbinden"),
-        Some("Abbrechen"),
+        Some("Connect"),
+        Some("Cancel"),
     );
     (dialog.run() == gtk::ResponseType::Accept).then(|| dialog.filename()).flatten()
 }
@@ -256,7 +256,7 @@ fn explain(problem: &str) {
     #[cfg(windows)]
     {
         let text = format!(
-            "Das Fenster braucht „Microsoft Edge WebView2“. Windows 11 bringt es mit, sonst gibt es es kostenlos bei Microsoft.\n\n{problem}"
+            "The window needs “Microsoft Edge WebView2”. Windows 11 comes with it, otherwise it is free from Microsoft.\n\n{problem}"
         );
         rfd::MessageDialog::new().set_title("BrainLink").set_description(text).show();
     }

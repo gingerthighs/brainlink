@@ -196,7 +196,7 @@ fn watch(out: &Out) {
 
 fn folder(status: &Status, project: &str) -> Result<PathBuf, String> {
     if !status.projects.iter().any(|p| p.id == project) {
-        return Err("Dieses Projekt gibt es hier nicht.".into());
+        return Err("This project does not exist here.".into());
     }
     rules::check_id(project)?;
     Ok(status.vault.join(project))

@@ -538,7 +538,7 @@ export function skyPreview(project, shift) {
   const key = `sky-${project ?? "all"}`;
   // It is on the page already and looks after itself.
   if (previews.get(key)?.isConnected) return h("div", { key, keep: true });
-  const canvas = h("canvas", { class: "sky", role: "img", "aria-label": "Karte der Notizen in 3D", onclick: () => goto(project ? `#/p/${project}/karte` : "#/karte") });
+  const canvas = h("canvas", { class: "sky", role: "img", "aria-label": "Map of the notes in 3D", onclick: () => goto(project ? `#/p/${project}/map` : "#/map") });
   const box = h("div", { class: "sky-box", key, keep: true }, canvas);
   const sky = new Sky(canvas, { project, still: true });
   sky.shift = shift;
@@ -560,7 +560,7 @@ export function skyPreview(project, shift) {
 export function mapView({ project }) {
   const p = project ? state.projects.find((x) => x.id === project) : null;
   let chosen = null, text = null, playing = null, position = 1, settings = { near: true, colour: "folder" }, paint = () => {};
-  const canvas = h("canvas", { class: "sky", tabindex: 0, "aria-label": "Karte der Notizen in 3D. Liste der Notizen unter „Notizen“." });
+  const canvas = h("canvas", { class: "sky", tabindex: 0, "aria-label": "Map of the notes in 3D. The notes are listed under “Notes”." });
   const stage = h("div", { class: "stage", key: "stage", keep: true }, canvas);
   const sky = new Sky(canvas, { project, pick: choose });
   sky.feed(state.graph);
@@ -621,16 +621,16 @@ export function mapView({ project }) {
     const row = (n) => h("button", { type: "button", class: "line", onclick: () => choose(sky.stars.find((s) => s.node.path === n.path && s.node.project === n.project)) },
       h("i", { class: "dot", style: { background: sky.colourOf({ node: n, folder: folderOf(n) }) } }), h("span", { class: "grow" }, n.title));
     return h("aside", { class: "panel", key: "panel" },
-      h("header", {}, h("div", { class: "grow" }, h("h2", {}, chosen.title), h("p", { class: "weak" }, chosen.path)), button("", () => choose(null), { icon: "x", title: "Schließen", kind: "quiet" })),
+      h("header", {}, h("div", { class: "grow" }, h("h2", {}, chosen.title), h("p", { class: "weak" }, chosen.path)), button("", () => choose(null), { icon: "x", title: "Close", kind: "quiet" })),
       h("div", { class: "byline" }, avatar(chosen.by, 24), name(chosen.by), h("span", { class: "weak" }, ago(chosen.updated))),
-      h("div", { class: "panel-text" }, text == null ? h("p", { class: "weak" }, "Lädt …") : markdown(text, links(chosen.project, chosen.path))),
-      around.links.length ? [h("h4", {}, "Verknüpft"), around.links.map(row)] : "",
-      around.near.length ? [h("h4", {}, "Ähnlich"), around.near.map(row)] : "",
-      h("footer", {}, button("Notiz öffnen", () => goto(address(chosen.project, chosen.path)), { icon: "notes", kind: "primary" })));
+      h("div", { class: "panel-text" }, text == null ? h("p", { class: "weak" }, "Loading…") : markdown(text, links(chosen.project, chosen.path))),
+      around.links.length ? [h("h4", {}, "Linked"), around.links.map(row)] : "",
+      around.near.length ? [h("h4", {}, "Similar"), around.near.map(row)] : "",
+      h("footer", {}, button("Open note", () => goto(address(chosen.project, chosen.path)), { icon: "notes", kind: "primary" })));
   }
 
   return {
-    title: p ? `Karte · ${p.name}` : "Karte",
+    title: p ? `Map · ${p.name}` : "Map",
     full: true,
     paints: (run) => { paint = run; },
     hear(event) {
@@ -645,23 +645,23 @@ export function mapView({ project }) {
       const all = nodes(), there = (at) => { const n = state.graph.nodes[at]; return n.created <= sky.until && (!project || n.project === project); };
       const real = state.graph.links.filter((l) => !l.near && there(l.a) && there(l.b)).length;
       if (!all.length) {
-        return h("div", { class: "centre" }, empty("map", "Noch keine Sterne", "Sobald Agents Notizen schreiben, entsteht hier eine Karte des Wissens, mit allen Verknüpfungen."));
+        return h("div", { class: "centre" }, empty("map", "No stars yet", "As soon as agents write notes, a map of what you know grows here, with all links."));
       }
       const [from] = span(), now = position >= 1 ? Date.now() : sky.until;
       const shown = all.filter((n) => n.created <= sky.until).length;
       // Moving the canvas out of the page and back would interrupt a drag.
       return [stage.isConnected ? h("div", { key: "stage", keep: true }) : stage,
         h("div", { class: "map-top" },
-          h("label", { class: "search" }, icon("search", 16), h("input", { type: "search", placeholder: "In der Karte suchen", "aria-label": "In der Karte suchen", oninput: (e) => { sky.query = e.target.value; sky.touch(); } })),
-          segmented({ folder: project ? "Ordner" : "Projekt", person: "Person", age: "Alter" }, settings.colour, (colour) => set({ colour }), "Farben nach"),
-          h("label", { class: "switch" }, h("input", { type: "checkbox", checked: settings.near, onchange: (e) => set({ near: e.target.checked }) }), h("i"), "Ähnliche verbinden")),
-        settings.colour === "age" ? h("div", { class: "map-key" }, [["#ffb14a", "heute"], ["#f2856d", "diese Woche"], ["#a97bd6", "dieser Monat"], ["#6d7fa8", "älter"]].map(([c, t]) => h("span", {}, h("i", { class: "dot", style: { background: c } }), t))) : "",
+          h("label", { class: "search" }, icon("search", 16), h("input", { type: "search", placeholder: "Search the map", "aria-label": "Search the map", oninput: (e) => { sky.query = e.target.value; sky.touch(); } })),
+          segmented({ folder: project ? "Folder" : "Project", person: "Person", age: "Age" }, settings.colour, (colour) => set({ colour }), "Colours by"),
+          h("label", { class: "switch" }, h("input", { type: "checkbox", checked: settings.near, onchange: (e) => set({ near: e.target.checked }) }), h("i"), "Connect similar ones")),
+        settings.colour === "age" ? h("div", { class: "map-key" }, [["#ffb14a", "today"], ["#f2856d", "this week"], ["#a97bd6", "this month"], ["#6d7fa8", "older"]].map(([c, t]) => h("span", {}, h("i", { class: "dot", style: { background: c } }), t))) : "",
         h("div", { class: "map-time" },
-          button("", play, { icon: playing ? "pause" : "play", title: playing ? "Anhalten" : "Wachstum abspielen", kind: "round" }),
-          h("input", { type: "range", min: 0, max: 1000, value: Math.round(position * 1000), "aria-label": "Zeitpunkt", oninput: (e) => { if (playing) stopPlaying(); seek(e.target.value / 1000); }, style: { "--at": `${position * 100}%` } }),
-          h("span", { class: "map-date" }, position >= 1 ? "heute" : new Date(now).toLocaleDateString("de", { day: "numeric", month: "short", ...(now - from < 3 * 864e5 && { hour: "2-digit", minute: "2-digit" }) })),
-          h("span", { class: "weak" }, `${plural(shown, "Notiz", "Notizen")}, ${plural(real, "Verknüpfung", "Verknüpfungen")}`),
-          button("", () => { choose(null); sky.reset(); }, { icon: "focus", title: "Alles zeigen", kind: "quiet" })),
+          button("", play, { icon: playing ? "pause" : "play", title: playing ? "Pause" : "Play the growth", kind: "round" }),
+          h("input", { type: "range", min: 0, max: 1000, value: Math.round(position * 1000), "aria-label": "Point in time", oninput: (e) => { if (playing) stopPlaying(); seek(e.target.value / 1000); }, style: { "--at": `${position * 100}%` } }),
+          h("span", { class: "map-date" }, position >= 1 ? "today" : new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(now - from < 3 * 864e5 && { hour: "2-digit", minute: "2-digit" }) })),
+          h("span", { class: "weak" }, `${plural(shown, "note", "notes")}, ${plural(real, "link", "links")}`),
+          button("", () => { choose(null); sky.reset(); }, { icon: "focus", title: "Show everything", kind: "quiet" })),
         panel()];
     },
   };

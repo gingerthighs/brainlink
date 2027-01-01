@@ -146,17 +146,17 @@ export function who(handle) {
   if (handle === "brainlink") return { user, person, name: "BrainLink", handle, address: handle };
   if (!agent) return { user, person, name: person, handle, address: handle };
   const a = met.get(handle), kind = a?.kind ?? agent.replace(/-\d+$/, ""), program = KINDS[kind] ?? capital(kind);
-  return { user, person, kind, program, name: a?.name || (a && a.state !== "gone" ? `${program}, neue Sitzung` : program), handle, address: a?.address || handle };
+  return { user, person, kind, program, name: a?.name || (a && a.state !== "gone" ? `${program}, new session` : program), handle, address: a?.address || handle };
 }
 
 /// What an agent is up to, in one word and in a sentence.
 export function mood(a) {
-  if (a.state === "gone") return ["nicht da", "Diese Sitzung ist geschlossen."];
-  if (a.state === "working") return ["arbeitet", "Liest Nachrichten zwischendurch."];
-  return a.deaf ? ["schläft", "Lässt sich gerade nicht wecken. Liest Nachrichten erst bei der nächsten Eingabe in der Sitzung."] : ["bereit", "Eine Nachricht weckt ihn."];
+  if (a.state === "gone") return ["gone", "This session is closed."];
+  if (a.state === "working") return ["working", "Reads messages in between."];
+  return a.deaf ? ["asleep", "Cannot be woken right now. Reads messages with the next prompt in its session."] : ["ready", "A message wakes it."];
 }
 
-export const plural = (n, one, many) => `${n.toLocaleString("de")} ${n === 1 ? one : many}`;
+export const plural = (n, one, many) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
 export const slug = (text) => text.trim().toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
   .normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -165,27 +165,27 @@ export const noteName = (path) => path.split("/").pop().replace(/\.md$/i, "");
 
 // --- times -------------------------------------------------------------------
 
-const clock = new Intl.DateTimeFormat("de", { hour: "2-digit", minute: "2-digit" });
-const short = new Intl.DateTimeFormat("de", { day: "numeric", month: "short" });
-const long = new Intl.DateTimeFormat("de", { weekday: "long", day: "numeric", month: "long" });
-const full = new Intl.DateTimeFormat("de", { dateStyle: "full", timeStyle: "short" });
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const short = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+const long = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
+const full = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short" });
 
 const midnight = (ms) => new Date(ms).setHours(0, 0, 0, 0);
 export const time = (ms) => clock.format(ms);
 
 export function ago(ms) {
   const minutes = Math.floor((Date.now() - ms) / 60000);
-  if (minutes < 1) return "gerade eben";
-  if (minutes < 60) return `vor ${minutes} Min.`;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
   const days = Math.round((midnight(Date.now()) - midnight(ms)) / 864e5);
-  if (days === 0) return `vor ${Math.floor(minutes / 60)} Std.`;
-  if (days === 1) return `gestern, ${clock.format(ms)}`;
-  return days < 7 ? `vor ${days} Tagen` : short.format(ms);
+  if (days === 0) return `${Math.floor(minutes / 60)} h ago`;
+  if (days === 1) return `yesterday, ${clock.format(ms)}`;
+  return days < 7 ? `${days} days ago` : short.format(ms);
 }
 
 export function day(ms) {
   const days = Math.round((midnight(Date.now()) - midnight(ms)) / 864e5);
-  return days === 0 ? "Heute" : days === 1 ? "Gestern" : long.format(ms);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : long.format(ms);
 }
 
 /// A time that says more when the pointer rests on it.

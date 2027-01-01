@@ -26,9 +26,9 @@ function paint() {
   document.documentElement.dataset.frame = frame();
   render(box, now.own ? [
     h("header", { class: "title-bar", onmousedown: press }, h("span", {}, title),
-      control("minimize", "minimize", "Fenster minimieren"),
-      now.maximized ? control("maximize", "restore", "Fenster verkleinern") : control("maximize", "maximize", "Fenster maximieren"),
-      control("close", "x", "Fenster schließen")),
+      control("minimize", "minimize", "Minimize window"),
+      now.maximized ? control("maximize", "restore", "Restore window") : control("maximize", "maximize", "Maximize window"),
+      control("close", "x", "Close window")),
     now.maximized ? "" : ["n", "e", "s", "w", "ne", "se", "sw", "nw"].map((edge) =>
       h("i", { class: `edge ${edge}`, onmousedown: (e) => { if (e.button === 0) { e.preventDefault(); act(edge); } } })),
   ] : "");

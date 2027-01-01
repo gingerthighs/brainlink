@@ -41,7 +41,7 @@
   --press: rgb(15 25 35 / .08);
   --line: rgb(15 25 35 / .1);
   --line-strong: rgb(15 25 35 / .18);
-  --shine: none;
+  --shine: 0 0 transparent;
   --text: #171c21;
   --weak: #57626d;
   --faint: #78838d;
@@ -553,6 +553,30 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 .task-card .late { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 13px; line-height: 1.35; color: var(--warm); }
 .task-card .late svg { flex: none; }
 .deal { padding: 0 14px 10px; font-size: 13px; color: var(--weak); }
+
+/* --- proposals --- */
+
+.proposals .page-head { margin-bottom: 0; }
+.proposals > h2 { margin-top: 14px; }
+.proposal { display: grid; gap: 14px; }
+.proposal > header { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
+.proposal > header > .button { margin: -5px -8px 0 0; }
+.proposal h3 { margin-bottom: 6px; font-size: 17px; overflow-wrap: anywhere; }
+.proposal .prose { font-size: 14.5px; }
+.proposal.declined > header h3, .proposal.declined .prose { color: var(--weak); }
+.ballot { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 20px; }
+.ballot-count { flex: 1 1 260px; display: grid; gap: 10px; }
+.ballot .weak { font-size: 13.5px; }
+.progress .against { background: var(--bad); }
+.voter { position: relative; display: inline-flex; }
+.voter i { position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2px var(--panel); }
+.voter.against i { background: var(--bad); color: #fff; }
+.voter .icon { stroke-width: 3.5; }
+.choices { display: flex; gap: 8px; }
+.choice[aria-pressed=true].for { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.choice[aria-pressed=true].against { background: var(--bad); color: #fff; box-shadow: none; }
+:root:not([data-theme=light]) :is(.choice[aria-pressed=true].against, .voter.against i) { color: #2b0805; }
+.sign.idea { background: var(--accent-soft); color: var(--accent); }
 .task-card footer { display: flex; align-items: center; gap: 8px; margin-top: 13px; font-size: 13px; }
 .task-card footer small { flex: none; white-space: nowrap; }
 .task-card footer .weak { display: inline-flex; align-items: center; gap: 4px; }

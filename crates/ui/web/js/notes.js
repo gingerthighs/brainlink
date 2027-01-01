@@ -5,7 +5,7 @@ import { ago, day, excerpt, h, markdown, noteName, slug, stamp, time, who } from
 import { isOnline, mayEdit, neighbours, project as projectOf, state } from "./store.js";
 import { attempt, avatar, button, confirm, dialog, empty, goto, icon, menu, name, toast } from "./parts.js";
 
-export const address = (project, path) => `#/p/${project}/notizen/${path.split("/").map(encodeURIComponent).join("/")}`;
+export const address = (project, path) => `#/p/${project}/notes/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 /// Finds the note a text means: by its path, or by its name alone.
 export function find(project, name, from = "") {
@@ -18,7 +18,7 @@ export function find(project, name, from = "") {
 /// What the Markdown of this project may point to.
 export const links = (project, from) => ({
   note: (name) => { const n = find(project, name, from); return n && address(project, n.path); },
-  task: (id) => (state.tasks.get(project)?.some((t) => t.id === id) ? `#/p/${project}/aufgaben/${id}` : null),
+  task: (id) => (state.tasks.get(project)?.some((t) => t.id === id) ? `#/p/${project}/tasks/${id}` : null),
 });
 
 /// The title of a note, and the section if something was found further down.
@@ -86,13 +86,13 @@ export function notesView({ project, rest }) {
     await local("note_write", { project, path, content: edit.text });
     note = { ...note, content: edit.text, by: state.me.user, updated: Date.now() };
     edit = null;
-    toast("Gespeichert");
+    toast("Saved");
     paint();
   });
   const startEdit = () => { edit = { text: note.content }; paint(); };
   const stopEdit = () => {
     const stop = () => { edit = null; paint(); };
-    edit.text === note.content ? stop() : confirm("Änderungen verwerfen?", "Was du gerade geschrieben hast, geht dabei verloren.", "Verwerfen", stop);
+    edit.text === note.content ? stop() : confirm("Discard the changes?", "What you just wrote will be lost.", "Discard", stop);
   };
 
   // --- left: the tree ---
@@ -104,8 +104,8 @@ export function notesView({ project, rest }) {
       folders.set(folder, [...(folders.get(folder) ?? []), n]);
     }
     const row = (n) => h("a", { class: "line", href: address(project, n.path), "aria-current": n.path === path ? "page" : null, title: n.path },
-      icon("notes", 15), h("span", { class: "grow" }, noteName(n.path)), Date.now() - n.updated < 36e5 ? h("i", { class: "dot live", title: `geändert ${ago(n.updated)}` }) : "");
-    return [...folders].sort(([a], [b]) => a.localeCompare(b, "de")).map(([folder, list]) => {
+      icon("notes", 15), h("span", { class: "grow" }, noteName(n.path)), Date.now() - n.updated < 36e5 ? h("i", { class: "dot live", title: `changed ${ago(n.updated)}` }) : "");
+    return [...folders].sort(([a], [b]) => a.localeCompare(b, "en")).map(([folder, list]) => {
       if (!folder) return list.map(row);
       const key = `${project}/${folder}`, open = !folded.has(key);
       return [h("button", { type: "button", class: "fold", "aria-expanded": String(open), onclick: () => { open ? folded.add(key) : folded.delete(key); paint(); } },
@@ -114,8 +114,8 @@ export function notesView({ project, rest }) {
   }
 
   function results() {
-    if (!hits.length) return h("p", { class: "weak pad" }, "Nichts gefunden.");
-    return [hits[0].score < 0.25 ? h("p", { class: "weak pad" }, "Nichts passt genau. Am ähnlichsten:") : "",
+    if (!hits.length) return h("p", { class: "weak pad" }, "Nothing found.");
+    return [hits[0].score < 0.25 ? h("p", { class: "weak pad" }, "Nothing fits exactly. The closest:") : "",
       hits.map((hit) => h("a", { class: "hit", href: address(project, hit.path), "aria-current": hit.path === path ? "page" : null },
         h("b", {}, hitTitle(project, hit)), h("small", {}, hit.path), h("p", {}, excerpt(hit.snippet, 90))))];
   }
@@ -126,19 +126,19 @@ export function notesView({ project, rest }) {
     const headings = [...note.content.replace(/```[\s\S]*?```/g, "").matchAll(/^(#{1,3})\s+(.*?)\s*#*$/gm)].slice(1), around = neighbours(project, path);
     const row = (n) => h("a", { class: "line", href: address(project, n.path) }, icon("notes", 15), h("span", { class: "grow" }, n.title));
     return h("aside", { class: "rail" },
-      headings.length > 1 ? h("section", {}, h("h4", {}, "Auf dieser Seite"), headings.map((m) => h("button", {
+      headings.length > 1 ? h("section", {}, h("h4", {}, "On this page"), headings.map((m) => h("button", {
         type: "button", class: `line deep${m[1].length}`, onclick: () => document.getElementById(`h-${slug(m[2])}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
       }, m[2].replace(/[*`]/g, "")))) : "",
-      around.links.length ? h("section", {}, h("h4", {}, "Verknüpft"), around.links.map(row)) : "",
-      around.near.length ? h("section", {}, h("h4", {}, "Ähnlich"), around.near.map(row)) : "",
-      versions?.length ? h("section", {}, h("h4", {}, "Verlauf"), versions.slice(0, 5).map((v) => h("button", { type: "button", class: "line", onclick: () => history(v.rev) },
+      around.links.length ? h("section", {}, h("h4", {}, "Linked"), around.links.map(row)) : "",
+      around.near.length ? h("section", {}, h("h4", {}, "Similar"), around.near.map(row)) : "",
+      versions?.length ? h("section", {}, h("h4", {}, "History"), versions.slice(0, 5).map((v) => h("button", { type: "button", class: "line", onclick: () => history(v.rev) },
         avatar(v.by, 20), h("span", { class: "grow" }, who(v.by).name), h("small", {}, ago(v.updated)))),
-      versions.length > 5 ? button(`Alle ${versions.length} Fassungen`, () => history(), { kind: "link" }) : "") : "");
+      versions.length > 5 ? button(`All ${versions.length} versions`, () => history(), { kind: "link" }) : "") : "");
   }
 
   function history(rev) {
     let at = versions.find((v) => v.rev === rev) ?? versions[0], view = null, started = false;
-    dialog(`Verlauf von ${noteName(path)}`, (close, redraw) => {
+    dialog(`History of ${noteName(path)}`, (close, redraw) => {
       const show = async (v) => {
         at = v;
         view = null;
@@ -150,45 +150,45 @@ export function notesView({ project, rest }) {
       if (!started) { started = true; queueMicrotask(() => show(at)); }
       return h("div", { class: "versions" }, h("div", { class: "versions-list" }, versions.map((v) => h("button", { type: "button", class: "line", "aria-current": v === at ? "true" : null, onclick: () => show(v) },
         avatar(v.by, 26), h("span", { class: "grow" }, h("b", {}, who(v.by).name), h("small", {}, `${day(v.updated)}, ${time(v.updated)}`))))),
-      h("div", { class: "versions-text" }, view ? h("pre", { class: "diff" }, view.lines.map(([sign, line]) => h("span", { class: { "+": "plus", "-": "minus" }[sign] ?? "" }, line || " "))) : h("p", { class: "weak" }, "Lädt …"),
-        view && mayEdit(projectOf(project)) && at !== versions[0] ? h("footer", {}, button("Diese Fassung wiederherstellen", attempt(async () => {
+      h("div", { class: "versions-text" }, view ? h("pre", { class: "diff" }, view.lines.map(([sign, line]) => h("span", { class: { "+": "plus", "-": "minus" }[sign] ?? "" }, line || " "))) : h("p", { class: "weak" }, "Loading…"),
+        view && mayEdit(projectOf(project)) && at !== versions[0] ? h("footer", {}, button("Restore this version", attempt(async () => {
           await local("note_write", { project, path, content: view.now });
-          toast("Wiederhergestellt");
+          toast("Restored");
           close();
         }), { icon: "history", kind: "primary" })) : ""));
     }, { wide: true });
   }
 
   const more = (event) => menu(event, [
-    versions?.length && { icon: "history", label: "Verlauf ansehen", run: () => history() },
-    { icon: "map", label: "In der Karte zeigen", run: () => goto(`#/p/${project}/karte`) },
-    inApp && { icon: "folder", label: "Im Dateimanager zeigen", run: attempt(() => local("open", { project, path })) },
-    mayEdit(projectOf(project)) && { icon: "trash", label: "Löschen", danger: true, run: () => confirm("Notiz löschen?", `„${noteName(path)}“ verschwindet für alle im Projekt. Auf dem Server bleibt der Verlauf.`, "Löschen", async () => {
+    versions?.length && { icon: "history", label: "Show history", run: () => history() },
+    { icon: "map", label: "Show on the map", run: () => goto(`#/p/${project}/map`) },
+    inApp && { icon: "folder", label: "Show in the file manager", run: attempt(() => local("open", { project, path })) },
+    mayEdit(projectOf(project)) && { icon: "trash", label: "Delete", danger: true, run: () => confirm("Delete the note?", `“${noteName(path)}” disappears for everyone in the project. The server keeps its history.`, "Delete", async () => {
       await local("note_delete", { project, path });
-      goto(`#/p/${project}/notizen`);
+      goto(`#/p/${project}/notes`);
     }) },
   ]);
 
   function paper() {
     if (!path) {
       const recent = state.graph.nodes.filter((n) => n.project === project).sort((a, b) => b.updated - a.updated).slice(0, 8);
-      if (!recent.length) return h("div", { class: "centre" }, empty("notes", "Noch keine Notizen", "Hier landet, was Agents und Menschen festhalten: Entscheidungen, Erkenntnisse, Übergaben."));
-      return h("div", { class: "paper" }, h("h1", {}, "Zuletzt geändert"), h("div", { class: "recent" }, recent.map((n) => h("a", { class: "card link", href: address(project, n.path) },
+      if (!recent.length) return h("div", { class: "centre" }, empty("notes", "No notes yet", "This is where agents and people write things down: decisions, findings, handoffs."));
+      return h("div", { class: "paper" }, h("h1", {}, "Changed lately"), h("div", { class: "recent" }, recent.map((n) => h("a", { class: "card link", href: address(project, n.path) },
         h("h3", {}, n.title), h("p", { class: "weak" }, n.path), h("div", { class: "byline" }, avatar(n.by, 22), name(n.by), stamp(n.updated))))));
     }
-    if (problem) return h("div", { class: "centre" }, empty("notes", "Diese Notiz gibt es nicht", "Vielleicht wurde sie umbenannt oder gelöscht.", button("Alle Notizen", () => goto(`#/p/${project}/notizen`))));
+    if (problem) return h("div", { class: "centre" }, empty("notes", "There is no such note", "Maybe it was renamed or deleted.", button("All notes", () => goto(`#/p/${project}/notes`))));
     if (!note) return h("div", { class: "paper" }, h("div", { class: "skeleton" }), h("div", { class: "skeleton" }), h("div", { class: "skeleton" }));
     const folder = path.split("/").slice(0, -1), titled = /^#\s/m.test(note.content.slice(0, 400));
     const head = h("header", { class: "paper-head" }, h("div", { class: "crumbs" }, folder.map((f) => [f, icon("right", 13)]), noteName(path)),
       h("div", { class: "byline" }, note.by ? [avatar(note.by, 26), name(note.by)] : "", stamp(note.updated), note.git?.branch ? h("span", { class: "chip" }, icon("branch", 13), note.git.branch) : ""),
-      h("div", { class: "actions" }, edit ? [button("Abbrechen", stopEdit), button("Speichern", save, { icon: "check", kind: "primary", title: "Strg+S" })]
-        : [mayEdit(projectOf(project)) ? button("Bearbeiten", startEdit, { icon: "edit" }) : "", button("", more, { icon: "more", title: "Mehr zur Notiz", kind: "quiet" })]));
+      h("div", { class: "actions" }, edit ? [button("Cancel", stopEdit), button("Save", save, { icon: "check", kind: "primary", title: "Ctrl+S" })]
+        : [mayEdit(projectOf(project)) ? button("Edit", startEdit, { icon: "edit" }) : "", button("", more, { icon: "more", title: "More about the note", kind: "quiet" })]));
     if (edit) {
       return h("div", { class: "editor" }, head,
-        edit.clash != null ? h("div", { class: "notice" }, icon("alert", 18), h("span", { class: "grow" }, "Jemand hat diese Notiz gerade geändert. Speichern ersetzt diese Fassung, sie bleibt im Verlauf."),
-          button("Neue Fassung laden", () => { edit = null; paint(); })) : "",
+        edit.clash != null ? h("div", { class: "notice" }, icon("alert", 18), h("span", { class: "grow" }, "Somebody just changed this note. Saving replaces their version, which stays in the history."),
+          button("Load the new version", () => { edit = null; paint(); })) : "",
         h("div", { class: "editor-sides" }, h("textarea", {
-          key: "text", "aria-label": "Text der Notiz", spellcheck: "false", value: edit.text, autofocus: true,
+          key: "text", "aria-label": "Text of the note", spellcheck: "false", value: edit.text, autofocus: true,
           oninput: (e) => { edit.text = e.target.value; paint(); },
           onkeydown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } },
         }), h("div", { class: "preview", key: "preview" }, markdown(edit.text, links(project, path)))));
@@ -198,46 +198,46 @@ export function notesView({ project, rest }) {
 
   load();
   return {
-    title: path ? noteName(path) : "Notizen",
+    title: path ? noteName(path) : "Notes",
     full: true,
     paints: (run) => { paint = run; },
     move(params) {
       const next = params.rest.join("/");
       if (next === path) return true;
-      if (edit && edit.text !== note?.content) { toast("Erst speichern oder verwerfen.", true); return false; }
+      if (edit && edit.text !== note?.content) { toast("Save or discard first.", true); return false; }
       path = next;
       edit = null;
-      this.title = path ? noteName(path) : "Notizen";
+      this.title = path ? noteName(path) : "Notes";
       load();
       return true;
     },
     hear(event) { if (event.what === "graph") load(true); },
     render: () => h("div", { class: `notes${path ? " reading" : ""}` }, h("aside", { class: "tree" },
-      h("div", { class: "tree-top" }, h("label", { class: "search" }, icon("search", 16), h("input", { type: "search", placeholder: "Notizen durchsuchen", "aria-label": "Notizen durchsuchen", value: query, oninput: (e) => search(e.target.value) })),
-        mayEdit(projectOf(project)) ? button("", () => newNote(project), { icon: "plus", title: "Neue Notiz" }) : ""),
+      h("div", { class: "tree-top" }, h("label", { class: "search" }, icon("search", 16), h("input", { type: "search", placeholder: "Search notes", "aria-label": "Search notes", value: query, oninput: (e) => search(e.target.value) })),
+        mayEdit(projectOf(project)) ? button("", () => newNote(project), { icon: "plus", title: "New note" }) : ""),
       h("div", { class: "tree-list" }, hits ? results() : tree())),
-    h("div", { class: "desk" }, path ? button("Alle Notizen", () => goto(`#/p/${project}/notizen`), { icon: "left", kind: "link back" }) : "", paper()), note && path && !edit ? rail() : ""),
+    h("div", { class: "desk" }, path ? button("All notes", () => goto(`#/p/${project}/notes`), { icon: "left", kind: "link back" }) : "", paper()), note && path && !edit ? rail() : ""),
   };
 }
 
 export function newNote(project) {
   let title = "", folder = "";
   const folders = [...new Set(state.graph.nodes.filter((n) => n.project === project && n.path.includes("/")).map((n) => n.path.split("/").slice(0, -1).join("/")))].sort();
-  dialog("Neue Notiz", (close) => h("form", {
+  dialog("New note", (close) => h("form", {
     onsubmit: attempt(async (e) => {
       e.preventDefault();
       const path = `${folder ? `${folder}/` : ""}${slug(title)}.md`;
-      if (!slug(title)) throw new Error("Bitte einen Titel eingeben.");
-      if (find(project, path)) throw new Error("Diese Notiz gibt es schon.");
+      if (!slug(title)) throw new Error("Please enter a title.");
+      if (find(project, path)) throw new Error("This note already exists.");
       await local("note_write", { project, path, content: `# ${title.trim()}\n\n` });
       state.graph.nodes.push({ project, path, title: title.trim(), words: 0, created: Date.now(), updated: Date.now(), by: state.me.user });
       close();
       goto(address(project, path));
     }),
-  }, h("label", {}, "Titel", h("input", { required: true, maxlength: 80, oninput: (e) => { title = e.target.value; } })),
-  h("label", {}, "Ordner", h("input", { list: "folders", placeholder: "ohne Ordner", oninput: (e) => { folder = e.target.value.trim().replace(/^\/|\/$/g, ""); } })),
+  }, h("label", {}, "Title", h("input", { required: true, maxlength: 80, oninput: (e) => { title = e.target.value; } })),
+  h("label", {}, "Folder", h("input", { list: "folders", placeholder: "no folder", oninput: (e) => { folder = e.target.value.trim().replace(/^\/|\/$/g, ""); } })),
   h("datalist", { id: "folders" }, folders.map((f) => h("option", { value: f }))),
-  h("footer", {}, button("Abbrechen", close), button("Anlegen", null, { kind: "primary", type: "submit" }))));
+  h("footer", {}, button("Cancel", close), button("Create", null, { kind: "primary", type: "submit" }))));
 }
 
 /// Which lines came and went, for the history. Long stretches of the same are left out.

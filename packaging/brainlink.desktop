@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=BrainLink
-Comment=Gemeinsames Gedächtnis und Chat für Coding-Agents
+Comment=Shared memory and chat for coding agents
 Exec=brainlink-app
 Icon=brainlink
 Terminal=false

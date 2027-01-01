@@ -135,15 +135,20 @@ pub struct Events {
 impl Events {
     /// Not cancel safe: drop the stream if this future is dropped.
     pub async fn next(&mut self) -> Result<Event> {
-        let mut len = [0u8; 4];
-        self.recv.read_exact(&mut len).await?;
-        let len = u32::from_be_bytes(len) as usize;
-        if len > MAX_FRAME {
-            bail!("event is too large");
+        loop {
+            let mut len = [0u8; 4];
+            self.recv.read_exact(&mut len).await?;
+            let len = u32::from_be_bytes(len) as usize;
+            if len > MAX_FRAME {
+                bail!("event is too large");
+            }
+            let mut bytes = vec![0u8; len];
+            self.recv.read_exact(&mut bytes).await?;
+            // A newer server may send events that this version does not know.
+            if let Ok(event) = serde_json::from_slice(&bytes) {
+                return Ok(event);
+            }
         }
-        let mut bytes = vec![0u8; len];
-        self.recv.read_exact(&mut bytes).await?;
-        Ok(serde_json::from_slice(&bytes)?)
     }
 }
 

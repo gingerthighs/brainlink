@@ -73,6 +73,14 @@ impl TaskState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalState {
+    Open,
+    Accepted,
+    Declined,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Req {
@@ -216,6 +224,26 @@ pub enum Req {
         by: String,
     },
 
+    ProposalList {
+        project: String,
+    },
+    ProposalAdd {
+        project: String,
+        title: String,
+        body: String,
+        by: String,
+    },
+    /// The vote of the person who asks. `None` takes it back.
+    ProposalVote {
+        id: i64,
+        yes: Option<bool>,
+    },
+    /// Ends the vote early.
+    ProposalDecide {
+        id: i64,
+        accept: bool,
+    },
+
     ClaimAdd {
         project: String,
         paths: Vec<String>,
@@ -299,6 +327,10 @@ pub enum Res {
     Tasks {
         tasks: Vec<Task>,
     },
+    Proposal(Proposal),
+    Proposals {
+        proposals: Vec<Proposal>,
+    },
     Claims {
         granted: bool,
         claims: Vec<Claim>,
@@ -336,6 +368,7 @@ pub enum Event {
     ClaimsChanged {
         project: String,
     },
+    /// Projects, their members or their proposals.
     ProjectsChanged,
 }
 
@@ -459,6 +492,42 @@ pub struct Task {
     pub updated: i64,
     #[serde(default)]
     pub git: GitRef,
+}
+
+/// Something that gets built if enough people are for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: i64,
+    pub project: String,
+    pub title: String,
+    pub body: String,
+    pub by: String,
+    pub state: ProposalState,
+    /// Who voted, and whether for it.
+    pub votes: Vec<(String, bool)>,
+    /// How many people have a vote.
+    pub voters: u32,
+    pub created: i64,
+    pub updated: i64,
+    /// Somebody who did not wait for the votes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+    /// What an accepted proposal turned into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<i64>,
+}
+
+impl Proposal {
+    /// Votes for and against it.
+    pub fn count(&self) -> (u32, u32) {
+        let yes = self.votes.iter().filter(|(_, yes)| *yes).count() as u32;
+        (yes, self.votes.len() as u32 - yes)
+    }
+
+    /// Votes it takes: more than half.
+    pub fn needed(&self) -> u32 {
+        self.voters / 2 + 1
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -45,24 +45,24 @@ export function tasksView({ project, rest }) {
     if (shown === id || !list().some((t) => t.id === id)) return;
     shown = id;
     let comment = "";
-    dialog(`Aufgabe #${id}`, (_, redraw) => {
+    dialog(`Task #${id}`, (_, redraw) => {
       const task = list().find((t) => t.id === id);
-      if (!task) return h("p", {}, "Diese Aufgabe gibt es nicht mehr.");
+      if (!task) return h("p", {}, "This task no longer exists.");
       const { text, notes } = split(task.body), context = links(project, "");
       const act = (fields) => async () => { await change(task, fields); redraw(); };
       const hands = [...new Set([state.me.user, ...activeAgents(project).map((a) => a.handle), ...(projectOf(project)?.members.map((m) => m[0]) ?? []), task.assignee])].filter(Boolean);
       return h("div", { class: "task" }, h("h1", {}, task.title), h("div", { class: "task-facts" },
-        h("div", {}, h("h4", {}, "Stand"), may() ? h("select", { "aria-label": "Stand", value: task.state, onchange: (e) => act({ state: e.target.value, assignee: task.assignee ?? "" })() }, Object.entries(STATES).map(([v, t]) => h("option", { value: v, selected: v === task.state }, t))) : h("span", { class: `state ${task.state}` }, STATES[task.state])),
-        h("div", {}, h("h4", {}, "Wer macht das?"), may() ? h("select", { "aria-label": "Zuständig", value: task.assignee ?? "", onchange: (e) => act({ assignee: e.target.value })() }, h("option", { value: "" }, "niemand"), hands.map((x) => h("option", { value: x, selected: x === task.assignee }, who(x).kind ? `${who(x).name} (${who(x).person})` : who(x).name)))
-          : task.assignee ? h("span", { class: "byline" }, avatar(task.assignee, 24), name(task.assignee)) : "niemand"),
-        h("div", {}, h("h4", {}, "Geändert"), stamp(task.updated))),
+        h("div", {}, h("h4", {}, "State"), may() ? h("select", { "aria-label": "State", value: task.state, onchange: (e) => act({ state: e.target.value, assignee: task.assignee ?? "" })() }, Object.entries(STATES).map(([v, t]) => h("option", { value: v, selected: v === task.state }, t))) : h("span", { class: `state ${task.state}` }, STATES[task.state])),
+        h("div", {}, h("h4", {}, "Who does it?"), may() ? h("select", { "aria-label": "Assignee", value: task.assignee ?? "", onchange: (e) => act({ assignee: e.target.value })() }, h("option", { value: "" }, "nobody"), hands.map((x) => h("option", { value: x, selected: x === task.assignee }, who(x).kind ? `${who(x).name} (${who(x).person})` : who(x).name)))
+          : task.assignee ? h("span", { class: "byline" }, avatar(task.assignee, 24), name(task.assignee)) : "nobody"),
+        h("div", {}, h("h4", {}, "Changed"), stamp(task.updated))),
       text ? markdown(text, context) : "",
-      notes.length ? h("ol", { class: "timeline" }, notes.map((n) => h("li", {}, avatar(n.by, 30), h("div", { class: "grow" }, h("p", {}, name(n.by)), markdown(n.text, context))))) : text ? "" : h("p", { class: "weak" }, "Noch keine Einzelheiten."),
-      may() ? h("form", { class: "comment", onsubmit: (e) => { e.preventDefault(); if (!comment.trim()) return; const note = comment; comment = ""; e.target.reset(); act({ note })(); } }, avatar(state.me.user, 30), h("input", { placeholder: "Etwas dazu schreiben …", "aria-label": "Notiz zur Aufgabe", oninput: (e) => { comment = e.target.value; } }), button("", null, { icon: "send", title: "Hinzufügen", kind: "primary round", type: "submit" })) : "");
+      notes.length ? h("ol", { class: "timeline" }, notes.map((n) => h("li", {}, avatar(n.by, 30), h("div", { class: "grow" }, h("p", {}, name(n.by)), markdown(n.text, context))))) : text ? "" : h("p", { class: "weak" }, "No details yet."),
+      may() ? h("form", { class: "comment", onsubmit: (e) => { e.preventDefault(); if (!comment.trim()) return; const note = comment; comment = ""; e.target.reset(); act({ note })(); } }, avatar(state.me.user, 30), h("input", { placeholder: "Add a note…", "aria-label": "Note on the task", oninput: (e) => { comment = e.target.value; } }), button("", null, { icon: "send", title: "Add", kind: "primary round", type: "submit" })) : "");
     }, {
       closed() {
         shown = null;
-        if (location.hash.startsWith(`#/p/${project}/aufgaben/`)) history.replaceState(null, "", `#/p/${project}/aufgaben`);
+        if (location.hash.startsWith(`#/p/${project}/tasks/`)) history.replaceState(null, "", `#/p/${project}/tasks`);
       },
     });
   }
@@ -76,12 +76,12 @@ export function tasksView({ project, rest }) {
       ondragend: (e) => { e.currentTarget.classList.remove("dragged"); over = null; paint(); },
     }, h("h3", {}, task.title), last ? h("p", { class: "last" }, excerpt(last.text, 110)) : text ? h("p", { class: "last" }, excerpt(text, 110)) : "",
     task.state !== "blocked" && stuck(task) ? h("p", { class: "late" }, icon("alert", 13), stuck(task)) : "",
-    h("footer", {}, task.assignee ? [avatar(task.assignee, 24, state.agents.find((a) => a.handle === task.assignee && a.state !== "gone") ?? {}), name(task.assignee)] : h("span", { class: "weak" }, task.state === "done" ? "" : "frei"), h("span", { class: "grow" }), notes.length > 1 ? h("span", { class: "weak" }, icon("chat", 13), notes.length) : "", h("small", {}, ago(task.updated))));
+    h("footer", {}, task.assignee ? [avatar(task.assignee, 24, state.agents.find((a) => a.handle === task.assignee && a.state !== "gone") ?? {}), name(task.assignee)] : h("span", { class: "weak" }, task.state === "done" ? "" : "free"), h("span", { class: "grow" }), notes.length > 1 ? h("span", { class: "weak" }, icon("chat", 13), notes.length) : "", h("small", {}, ago(task.updated))));
   };
 
   const deal = attempt(async (e) => {
     await ask("project_deal", { project, on: e.target.checked });
-    toast(e.target.checked ? "Freie Aufgaben gehen jetzt von selbst an deine Agents." : "Freie Aufgaben bleiben liegen, bis sie jemand nimmt.");
+    toast(e.target.checked ? "Free tasks now go to your agents by themselves." : "Free tasks wait until somebody takes them.");
   });
   const column = ([id, title]) => {
     const own = list().filter((t) => t.state === id).sort((a, b) => b.updated - a.updated), some = id === "done" && !all ? own.slice(0, 8) : own;
@@ -90,11 +90,11 @@ export function tasksView({ project, rest }) {
       ondragover: (e) => { if (!may()) return; e.preventDefault(); if (over !== id) { over = id; paint(); } },
       ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget) && over === id) { over = null; paint(); } },
       ondrop: (e) => { e.preventDefault(); over = null; const task = list().find((t) => t.id === Number(e.dataTransfer.getData("text/plain"))); if (task) move(task, id); paint(); },
-    }, h("header", {}, h("i", { class: `dot ${id}` }), h("h2", {}, title), h("span", { class: "weak" }, own.length), h("span", { class: "grow" }), id === "open" && may() ? button("", () => { adding = !adding; paint(); if (adding) document.querySelector(".add input")?.focus(); }, { icon: "plus", title: "Neue Aufgabe", kind: "quiet" }) : ""),
-    id === "open" && adding ? h("form", { class: "add card", onsubmit: add }, h("input", { placeholder: "Was ist zu tun? Enter legt an", "aria-label": "Neue Aufgabe", maxlength: 200, onkeydown: (e) => { if (e.key === "Escape") { adding = false; paint(); } } })) : "",
-    id === "open" && projectOf(project)?.deal !== undefined ? h("label", { class: "check deal", title: "Nach zwei Minuten bekommt ein freier Agent von dir die Aufgabe und wird geweckt. Agents von anderen bekommen sie nie von selbst." },
-      h("input", { type: "checkbox", checked: projectOf(project).deal, disabled: !may(), onchange: deal }), "Von selbst verteilen") : "",
-    h("div", { class: "column-list" }, some.map(card), some.length < own.length ? button(`${own.length - some.length} ältere zeigen`, () => { all = true; paint(); }, { kind: "link" }) : "", own.length ? "" : h("p", { class: "hollow" }, { open: "Nichts offen", doing: "Gerade macht niemand etwas", blocked: "Nichts hängt fest", done: "Noch nichts fertig" }[id])));
+    }, h("header", {}, h("i", { class: `dot ${id}` }), h("h2", {}, title), h("span", { class: "weak" }, own.length), h("span", { class: "grow" }), id === "open" && may() ? button("", () => { adding = !adding; paint(); if (adding) document.querySelector(".add input")?.focus(); }, { icon: "plus", title: "New task", kind: "quiet" }) : ""),
+    id === "open" && adding ? h("form", { class: "add card", onsubmit: add }, h("input", { placeholder: "What is to be done? Enter adds it", "aria-label": "New task", maxlength: 200, onkeydown: (e) => { if (e.key === "Escape") { adding = false; paint(); } } })) : "",
+    id === "open" && projectOf(project)?.deal !== undefined ? h("label", { class: "check deal", title: "After two minutes, an idle agent of the person who wrote the task gets it and is woken. Agents of others never get it by themselves." },
+      h("input", { type: "checkbox", checked: projectOf(project).deal, disabled: !may(), onchange: deal }), "Hand out by itself") : "",
+    h("div", { class: "column-list" }, some.map(card), some.length < own.length ? button(`Show ${own.length - some.length} older`, () => { all = true; paint(); }, { kind: "link" }) : "", own.length ? "" : h("p", { class: "hollow" }, { open: "Nothing open", doing: "Nobody is on anything", blocked: "Nothing is stuck", done: "Nothing done yet" }[id])));
   };
 
   /// An address can name a task before the tasks have arrived.
@@ -106,7 +106,7 @@ export function tasksView({ project, rest }) {
     queueMicrotask(() => open(id));
   }
   return {
-    title: "Aufgaben",
+    title: "Tasks",
     full: true,
     paints: (run) => { paint = run; },
     move(params) {
@@ -114,7 +114,7 @@ export function tasksView({ project, rest }) {
       return true;
     },
     render: () => (openWanted(), list().length || may() ? h("div", { class: "board" }, Object.entries(STATES).map(column))
-      : h("div", { class: "centre" }, empty("tasks", "Noch keine Aufgaben", "Agents legen sie an, sobald sie mit der Arbeit beginnen."))),
+      : h("div", { class: "centre" }, empty("tasks", "No tasks yet", "Agents add them as soon as they start to work."))),
   };
 }
 
