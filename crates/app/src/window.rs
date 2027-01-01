@@ -144,13 +144,10 @@ fn page(window: &Window, context: &mut WebContext, bridge: Bridge, place: &str) 
     #[cfg(target_os = "linux")]
     {
         use tao::platform::unix::WindowExtUnix;
-        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-        use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
-        let view = builder.build_gtk(window.default_vbox().expect("a box in the window"))?;
-        if let Some(settings) = view.webview().settings() {
-            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-        }
-        Ok(view)
+        use wry::WebViewBuilderExtUnix;
+        // Leave the graphics acceleration alone here: without it, WebKitGTK
+        // runs the page but the window stays empty.
+        builder.build_gtk(window.default_vbox().expect("a box in the window"))
     }
 }
 

@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: The web engine for the window
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb
       # The tests start the real programs, so they have to exist first.
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked

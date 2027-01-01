@@ -1,6 +1,6 @@
 //! Operates the page like a person would, in a real browser, against a real
 //! server and service. Needs the other programs: `cargo build --workspace`
-//! first. The steps are in `ui_test.js`.
+//! first. The steps are in `ui_test.js`. On Linux, the real window follows.
 
 use crate::serve::Server;
 use std::path::{Path, PathBuf};
@@ -41,11 +41,6 @@ fn browser() -> Option<PathBuf> {
 
 #[test]
 fn a_person_can_join_chat_write_notes_and_invite() {
-    let Some(browser) = browser() else {
-        assert!(std::env::var_os("CI").is_none(), "the build machine needs a browser");
-        eprintln!("skipped: no browser found");
-        return;
-    };
     let dir = tempfile::tempdir().unwrap();
     let port = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
     let repo = dir.path().join("repo");
@@ -110,7 +105,56 @@ fn a_person_can_join_chat_write_notes_and_invite() {
         &profile,
         &address,
     ];
-    running.0.push(start(&browser, &args));
-    let report = page.report.recv_timeout(Duration::from_secs(90)).expect("the page reports within 90 seconds");
-    assert!(report == "ok", "{report}");
+    if let Some(browser) = found("a browser", browser()) {
+        running.0.push(start(&browser, &args));
+        let report = page.report.recv_timeout(Duration::from_secs(90)).expect("the page reports within 90 seconds");
+        assert!(report == "ok", "{report}");
+    }
+    #[cfg(target_os = "linux")]
+    the_window_paints(dir.path(), &mut running);
+}
+
+/// Nobody has to install everything, but the build machines do.
+fn found(what: &str, program: Option<PathBuf>) -> Option<PathBuf> {
+    if program.is_none() {
+        assert!(std::env::var_os("CI").is_none(), "the build machine needs {what}");
+        eprintln!("skipped: {what} is missing");
+    }
+    program
+}
+
+/// The page can run while its window stays empty. So this opens the real
+/// window on a screen that nobody sees, and looks at the pixels.
+#[cfg(target_os = "linux")]
+fn the_window_paints(dir: &Path, running: &mut Running) {
+    const SIZE: (usize, usize) = (1340, 880);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let xvfb = std::env::split_paths(&path).map(|dir| dir.join("Xvfb")).find(|p| p.is_file());
+    let Some(xvfb) = found("Xvfb", xvfb) else { return };
+    let display = format!(":{}", 100 + std::process::id() % 900);
+    let mut screen = Command::new(xvfb);
+    screen.args([&display, "-screen", "0", &format!("{}x{}x24", SIZE.0, SIZE.1), "-nolisten", "tcp", "-fbdir"]);
+    running.0.push(screen.arg(dir).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let picture = dir.join("Xvfb_screen0");
+    while !picture.exists() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+
+    let mut app = Command::new(program("brainlink-app"));
+    app.env("DISPLAY", &display).env("GDK_BACKEND", "x11").env_remove("WAYLAND_DISPLAY");
+    running.0.push(app.stdout(Stdio::null()).spawn().unwrap());
+    let mut colours = 0;
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(500));
+        // The pixels are at the end of the file, four bytes each.
+        let data = std::fs::read(&picture).unwrap();
+        let pixels = &data[data.len().saturating_sub(SIZE.0 * SIZE.1 * 4)..];
+        colours = pixels.chunks_exact(4).collect::<std::collections::HashSet<_>>().len();
+        // An empty window has two or three. Text alone has more than a hundred.
+        if colours > 100 {
+            return;
+        }
+    }
+    panic!("the window stays empty, it shows {colours} colours");
 }
