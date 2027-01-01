@@ -599,6 +599,10 @@ fn notes_tasks_and_claims_through_tools() {
     assert!(a.ok("task", json!({"action": "add", "title": "Write tests"})).contains("#1 [open]"));
     assert!(b.ok("task", json!({"action": "update", "id": 1, "state": "doing"})).contains("→ ben/claude-1"));
     assert!(!a.call("task", json!({"action": "update", "id": 1, "state": "doing"})).0);
+    // Whoever wrote the task hears how it ended.
+    b.ok("task", json!({"action": "update", "id": 1, "state": "done", "text": "All green"}));
+    let news = until("news of the task", || Some(a.ok("msg_inbox", json!({}))).filter(|t| t.contains("ist erledigt")));
+    assert!(news.contains("ben/claude-1") && news.contains("Write tests") && news.contains("All green"), "{news}");
 
     // Editing claims the file, and the next agent gets a warning. Once.
     let file = |pc: &Pc| json!({"tool_input": {"file_path": pc.repo.join("src").join("main.rs")}});
