@@ -88,6 +88,9 @@ pub fn title(text: &str) -> String {
     words.join(" ").chars().take(80).collect::<String>().trim_end().into()
 }
 
+/// Who news of the server itself come from. No user may have this name.
+pub const SERVER: &str = "brainlink";
+
 /// The user part of a handle: `anna/claude-1` and `anna` both belong to `anna`.
 pub fn user_of(party: &str) -> &str {
     party.split('/').next().unwrap_or(party)

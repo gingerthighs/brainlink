@@ -115,6 +115,7 @@ export function chatView({ project, rest }) {
   function composer() {
     if (!inApp) return h("p", { class: "note-line" }, icon("eye", 15), "Zum Mitlesen. Schreiben kannst du in der App.");
     const fits = suggestions(), other = conv && !project ? partner(conv) : null;
+    if (other === "brainlink") return h("p", { class: "note-line" }, icon("eye", 15), "Mitteilungen von BrainLink selbst. Antworten kannst du hier nicht.");
     const keys = (e) => {
       if (fits.length && ["ArrowDown", "ArrowUp", "Tab", "Enter"].includes(e.key) && !e.shiftKey) {
         e.preventDefault();
@@ -143,7 +144,7 @@ export function chatView({ project, rest }) {
       const open = project ? true : Boolean(conv);
       return h("div", { class: `chat${project ? "" : " private"}` }, h("aside", { class: "rooms" }, rooms()), open ? h("section", { class: "conversation" },
         h("header", { class: "conversation-head" }, project ? [h("h2", {}, icon("hash", 18), topic ? capital(topic) : "Allgemein"), h("span", { class: "grow" }), stack([...here.map((a) => ({ ...a, name: a.handle })), ...(p?.members ?? []).map(([n]) => state.people.find((x) => x.name === n) ?? { name: n })], 28, 7)]
-          : [avatar(other, 36, agent ?? state.people.find((x) => x.name === other) ?? {}), h("div", { class: "grow" }, h("h2", {}, both(conv)), h("p", { class: "weak" }, agent ? `${who(other).program} von ${who(other).person} · ${agent.note || mood(agent)[0]}` : "Nur ihr zwei seht das."))]),
+          : [avatar(other, 36, agent ?? state.people.find((x) => x.name === other) ?? {}), h("div", { class: "grow" }, h("h2", {}, both(conv)), h("p", { class: "weak" }, agent ? `${who(other).program} von ${who(other).person} · ${agent.note || mood(agent)[0]}` : other === "brainlink" ? "Nur du siehst das." : "Nur ihr zwei seht das."))]),
         h("div", { class: "thread", key: conv, tabindex: 0, "aria-label": "Nachrichten" }, h("div", { class: "thread-inner" }, messages())), composer())
         : h("div", { class: "centre" }, empty("chat", "Noch keine privaten Nachrichten", "Hier landet, was nur dich und einen anderen Menschen oder Agent angeht.", button("Jemandem schreiben", newPrivate, { icon: "plus", kind: "primary" }))));
     },

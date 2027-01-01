@@ -163,8 +163,8 @@ impl Db {
         ttl_hours: u32,
     ) -> Outcome<i64> {
         rules::check_id(user)?;
-        if user == "all" {
-            return fail(ErrorCode::Invalid, "'all' is reserved");
+        if user == "all" || user == rules::SERVER {
+            return fail(ErrorCode::Invalid, format!("'{user}' is reserved"));
         }
         if let Some(s) = by {
             let known: bool =
@@ -1207,6 +1207,11 @@ impl Db {
         if moved && matches!(task.state, TaskState::Done | TaskState::Blocked) {
             to.push((&task.by, news));
         }
+        self.tell(s, task, to, note, by)
+    }
+
+    /// Sends news of a task, at most one message to everybody.
+    fn tell(&self, s: &Session, task: &Task, to: Vec<(&str, String)>, note: Option<&str>, by: &str) -> Vec<Message> {
         let mut told = vec![by.to_string()];
         let mut out = Vec::new();
         for (party, head) in to {
@@ -1261,17 +1266,18 @@ impl Db {
         self.task(task.id)
     }
 
-    /// Keeps the board moving, so that no task is forgotten. Returns what changed.
+    /// Keeps the board moving, so that no task is forgotten. Returns what changed
+    /// and the messages about it.
     ///
     /// A free task goes to an idle agent of the person who wrote it, never to
     /// the agents of somebody else: they cost money and work on that person's PC.
-    pub fn deal(&self, now: i64) -> Outcome<Vec<Task>> {
+    pub fn deal(&self, now: i64) -> Outcome<(Vec<Task>, Vec<Message>)> {
         struct Hand {
             agent: Agent,
             /// Has another task that it did not finish.
             busy: bool,
         }
-        let mut changed = Vec::new();
+        let (mut changed, mut news) = (Vec::new(), Vec::new());
         let rows: Vec<(i64, i64, i64, bool)> = self
             .conn
             .prepare_cached(
@@ -1281,7 +1287,7 @@ impl Db {
             .query_map([now - FREE_FOR], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_, _>>()?;
         if rows.is_empty() {
-            return Ok(changed);
+            return Ok((changed, news));
         }
         let mut hands: Vec<Hand> = self
             .conn
@@ -1329,13 +1335,25 @@ impl Db {
                         continue;
                     }
                     task.assignee = None;
-                    if tries + 1 >= TRIES {
-                        task.state = TaskState::Blocked;
-                        say(format!(
-                            "{TRIES} Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen."
-                        ));
+                    if tries + 1 < TRIES {
+                        changed.push(self.save_task(&task, 0, tries + 1)?);
+                        continue;
                     }
-                    changed.push(self.save_task(&task, 0, tries + 1)?);
+                    let why =
+                        format!("{TRIES} Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen.");
+                    say(why.clone());
+                    task.state = TaskState::Blocked;
+                    let task = self.save_task(&task, 0, tries + 1)?;
+                    // Nobody did this, so the server itself has to say it.
+                    let server = Session {
+                        device: String::new(),
+                        device_name: String::new(),
+                        user: rules::SERVER.into(),
+                        owner: true,
+                    };
+                    let head = format!("Aufgabe #{} „{}“ wartet", task.id, task.title);
+                    news.extend(self.tell(&server, &task, vec![(&task.by, head)], Some(&why), rules::SERVER));
+                    changed.push(task);
                 }
                 (TaskState::Open, None) if task.assignee.is_none() && deal => {
                     let user = rules::user_of(&task.by);
@@ -1361,7 +1379,7 @@ impl Db {
                 _ => {}
             }
         }
-        Ok(changed)
+        Ok((changed, news))
     }
 
     // --- claims ------------------------------------------------------------
@@ -1603,39 +1621,51 @@ mod tests {
         let start = now_ms();
         let t = db.add_task(&anna, "app", "Testen", "", two, None, &git).unwrap();
         // Time for somebody to take it by hand, then whoever wrote it gets it.
-        assert!(db.deal(start).unwrap().is_empty());
+        assert!(db.deal(start).unwrap().0.is_empty());
         let after = |minutes: i64| now_ms() + minutes * MINUTE;
-        let dealt = db.deal(after(3)).unwrap();
+        let dealt = db.deal(after(3)).unwrap().0;
         assert_eq!((dealt.len(), by(&dealt[0]), dealt[0].state), (1, two.to_string(), TaskState::Open));
-        assert!(db.deal(after(4)).unwrap().is_empty());
+        assert!(db.deal(after(4)).unwrap().0.is_empty());
 
         // It does not start: the next one gets a chance, and in the end a person.
-        assert_eq!(by(&db.deal(after(14)).unwrap()[0]), "");
-        assert_eq!(by(&db.deal(after(17)).unwrap()[0]), one);
-        assert_eq!(by(&db.deal(after(30)).unwrap()[0]), "");
-        assert_eq!(by(&db.deal(after(33)).unwrap()[0]), two);
-        let stuck = &db.deal(after(50)).unwrap()[0];
-        assert!(stuck.state == TaskState::Blocked && stuck.body.contains("3 Versuche"), "{stuck:?}");
+        assert_eq!(by(&db.deal(after(14)).unwrap().0[0]), "");
+        assert_eq!(by(&db.deal(after(17)).unwrap().0[0]), one);
+        assert_eq!(by(&db.deal(after(30)).unwrap().0[0]), "");
+        assert_eq!(by(&db.deal(after(33)).unwrap().0[0]), two);
+        let (stuck, news) = db.deal(after(50)).unwrap();
+        assert!(stuck[0].state == TaskState::Blocked && stuck[0].body.contains("3 Versuche"), "{stuck:?}");
+        // Whoever wrote it hears that, and nobody can pretend to be the server.
+        let text = "Aufgabe #1 „Testen“ wartet:\n\n\
+                    3 Versuche, aber kein Agent hat angefangen. Bitte selbst jemanden auswählen.";
+        assert_eq!(
+            (news.len(), news[0].conv.as_str(), news[0].from.as_str(), news[0].body.as_str()),
+            (1, "anna/claude-2|brainlink", "brainlink", text)
+        );
+        assert!(db.messages(&anna, &news[0].conv, None, 9).unwrap().len() == 1);
+        assert!(db.messages(&ben, &news[0].conv, None, 9).is_err());
+        assert!(db.deal(after(90)).unwrap().1.is_empty(), "once is enough");
+        assert!(db.send(&anna, "no", "brainlink", "anna/eins", "hi", &git).is_err());
+        assert!(db.invite(None, &[7; 16], "brainlink", false, &[], 1).is_err());
 
         // Nobody works for somebody else unasked, asleep, or twice at a time.
         db.update_task(&anna, t.id, Some(TaskState::Done), None, None, one).unwrap();
         db.add_task(&anna, "app", "A", "", "anna", None, &git).unwrap();
         db.add_task(&anna, "app", "B", "", "anna", None, &git).unwrap();
         state(&db, &anna, one, AgentState::Idle, true);
-        assert_eq!(by(&db.deal(after(3)).unwrap()[0]), two);
-        assert!(db.deal(after(4)).unwrap().is_empty());
+        assert_eq!(by(&db.deal(after(3)).unwrap().0[0]), two);
+        assert!(db.deal(after(4)).unwrap().0.is_empty());
         state(&db, &anna, one, AgentState::Idle, false);
         db.set_deal(&anna, "app", false).unwrap();
-        assert!(db.deal(after(4)).unwrap().is_empty());
+        assert!(db.deal(after(4)).unwrap().0.is_empty());
         db.set_deal(&anna, "app", true).unwrap();
-        assert_eq!(by(&db.deal(after(4)).unwrap()[0]), one);
+        assert_eq!(by(&db.deal(after(4)).unwrap().0[0]), one);
 
         // A session ends in the middle of its work and does not come back.
         let t = db.add_task(&ben, "app", "C", "", three, Some(three), &git).unwrap();
         assert_eq!(t.state, TaskState::Doing);
         state(&db, &ben, three, AgentState::Gone, false);
-        assert!(!db.deal(after(5)).unwrap().iter().any(|x| x.id == t.id));
-        let freed = db.deal(after(16)).unwrap().into_iter().find(|x| x.id == t.id).unwrap();
+        assert!(!db.deal(after(5)).unwrap().0.iter().any(|x| x.id == t.id));
+        let freed = db.deal(after(16)).unwrap().0.into_iter().find(|x| x.id == t.id).unwrap();
         assert!(freed.state == TaskState::Open && by(&freed).is_empty(), "{freed:?}");
         assert!(freed.body.contains("„Drei“ ist nicht mehr da"), "{freed:?}");
     }

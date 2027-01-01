@@ -569,6 +569,32 @@ fn sessions_have_names_and_nothing_is_left_behind() {
     anna.run(&["stop"]);
 }
 
+/// The server gives up on a task that nobody starts. Whoever wrote it wakes up.
+#[test]
+fn the_author_hears_that_nobody_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, anna, _ben) = team(dir.path());
+    let mut a = anna.mcp();
+    assert!(anna.hook("start", json!({})).1.contains("You are anna/claude-1 in"));
+    let sleeping = anna.hook_child("open", json!({"source": "startup"}));
+    until("awake", || a.ok("brain_status", json!({})).contains("anna/claude-1").then_some(()));
+    assert!(a.ok("task", json!({"action": "add", "title": "Write tests"})).contains("#1 [open]"));
+    // Two tries are over, and so is the time for the third one.
+    let db = rusqlite::Connection::open(server.data.join("brainlink.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let n = db
+        .execute("UPDATE tasks SET assignee = 'anna/claude-1', dealt = 1, tries = 2, updated = 1 WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(n, 1);
+    let (code, text) = finish(sleeping);
+    assert!(
+        code == 2 && text.contains("private · brainlink ·") && text.contains("kein Agent hat angefangen"),
+        "{text}"
+    );
+    assert!(a.ok("task", json!({"action": "list"})).contains("#1 [blocked] Write tests"));
+    anna.run(&["stop"]);
+}
+
 /// Codex has no hook that waits. Its tools connect again after an update of the
 /// service, and that has to be enough to reach its sessions.
 #[test]

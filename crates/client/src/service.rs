@@ -832,7 +832,8 @@ impl Service {
         let now = now_ms();
         let mut wakes: Vec<i64> = s.wakes.iter().copied().filter(|at| *at > now - HOUR).collect();
         // Somebody who writes by hand is there, and wants an answer.
-        let person = calls.iter().any(|m| !m.from.contains('/')) || duties.iter().any(|t| !t.by.contains('/'));
+        let person = calls.iter().any(|m| !m.from.contains('/') && m.from != rules::SERVER)
+            || duties.iter().any(|t| !t.by.contains('/'));
         if person {
             wakes.clear();
         } else if wakes.len() >= MAX_WAKES {

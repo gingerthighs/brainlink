@@ -175,9 +175,14 @@ impl Server {
 
     fn deal(&self) {
         match self.db().deal(now_ms()) {
-            Ok(tasks) => {
+            Ok((tasks, news)) => {
                 for task in tasks {
                     self.publish(Audience::Project(task.project.clone()), Event::Task(task));
+                }
+                for message in news {
+                    if let Err(Fail(_, problem)) = self.publish_message(message) {
+                        eprintln!("news of a task could not be sent: {problem}");
+                    }
                 }
             }
             Err(Fail(_, message)) => eprintln!("tasks could not be handed out: {message}"),

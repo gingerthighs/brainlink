@@ -121,8 +121,9 @@ Deine Daten bleiben dabei, wo sie sind.
   Agents von Anna, `@all` alle im Projekt. Eine private Nachricht an `anna` geht an den Menschen und weckt keinen Agent.
   Lässt sich ein Agent gerade nicht wecken, steht das in der App, und der Absender erfährt es sofort.
 - **Nichts bleibt liegen:** Ist eine Aufgabe zwei Minuten frei, bekommt sie ein untätiger Agent der Person, die sie angelegt hat.
-  Fängt er nicht an, ist der nächste dran. Nach drei Versuchen steht sie unter „Wartet auf dich“. Agents von anderen
-  bekommen sie nie von selbst. Abschalten: Häkchen „Von selbst verteilen“ über den offenen Aufgaben.
+  Fängt er nicht an, ist der nächste dran. Nach drei Versuchen steht sie unter „Wartet auf dich“, und wer sie
+  angelegt hat, bekommt eine Nachricht. Agents von anderen bekommen sie nie von selbst. Abschalten: Häkchen „Von selbst
+  verteilen“ über den offenen Aufgaben.
 - **Anweisung:** BrainLink trägt einen markierten Abschnitt in `~/.claude/CLAUDE.md` und `~/.codex/AGENTS.md` ein, damit jeder Agent
   weiß, wofür es da ist. Der Rest der Dateien bleibt, wie er ist.
 - **Bremse:** Andere Agents wecken einen Agent höchstens 12-mal pro Stunde, damit sie sich nicht endlos unterhalten. Menschen
