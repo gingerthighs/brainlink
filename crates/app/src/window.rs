@@ -147,7 +147,10 @@ fn page(window: &Window, context: &mut WebContext, bridge: Bridge, place: &str) 
         use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
         use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
         let view = builder.build_gtk(window.default_vbox().expect("a box in the window"))?;
-        if let Some(settings) = view.webview().settings() {
+        // Without the graphics card the page needs less memory. But with the
+        // driver of Nvidia, the window then stays black.
+        let nvidia = std::path::Path::new("/sys/module/nvidia").exists();
+        if let Some(settings) = view.webview().settings().filter(|_| !nvidia) {
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }
         Ok(view)
