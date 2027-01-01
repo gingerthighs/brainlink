@@ -61,7 +61,7 @@
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 450 15px/1.55 Figtree, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
 #app { height: 100%; }
-[data-frame=own] body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+[data-frame=own] body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 [data-frame=own] { --top: 36px; }
 [data-frame=own] .sidebar { padding-top: 6px; }
 

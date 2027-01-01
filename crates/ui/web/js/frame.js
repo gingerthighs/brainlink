@@ -40,9 +40,9 @@ export function startFrame(run) {
   onFrame((next) => { now = next; paint(); changed(); });
   // While the system moves the window, the page does not hear that the button
   // was released. It then leaves out the next `pointerdown`, so add that one.
+  // After a touch, `mousedown` comes later than `pointerup`, and is not alone.
   let heard = false;
   addEventListener("pointerdown", () => { heard = true; }, true);
-  addEventListener("pointerup", () => { heard = false; }, true);
   addEventListener("mousedown", (e) => {
     if (now.own && !heard && e.button === 0) {
       const { clientX, clientY } = e;
@@ -50,13 +50,15 @@ export function startFrame(run) {
     }
     heard = false;
   }, true);
-  // An open dialog lies over everything, but the window can still be moved.
-  addEventListener("pointerdown", (e) => {
-    if (now.own && e.target.nodeName === "DIALOG" && e.clientY < box.offsetHeight) e.stopImmediatePropagation();
-  }, true);
-  addEventListener("mousedown", (e) => {
-    if (now.own && e.target.nodeName === "DIALOG" && e.clientY < box.offsetHeight) press(e);
-  }, true);
+  // An open dialog lies over everything, but the title bar still works.
+  const above = (e) => now.own && e.target.nodeName === "DIALOG" && e.clientY < box.offsetHeight;
+  const under = (e) => [...box.querySelectorAll("button")].find((b) => {
+    const { left, right } = b.getBoundingClientRect();
+    return e.clientX >= left && e.clientX < right;
+  });
+  addEventListener("pointerdown", (e) => { if (above(e)) e.stopImmediatePropagation(); }, true);
+  addEventListener("mousedown", (e) => { if (above(e) && !under(e)) press(e); }, true);
+  addEventListener("click", (e) => { if (above(e)) under(e)?.click(); }, true);
   paint();
 }
 

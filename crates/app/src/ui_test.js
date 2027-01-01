@@ -151,7 +151,11 @@ async function run() {
   await click("Von BrainLink");
   await until("title bar", () => all(".title-bar button").length === 3 && all(".title-bar span").some((e) => e.textContent.includes("Einstellungen")));
   accessible();
-  await button("Fenster schließen");
+  // However narrow the window is, nobody loses the button that closes it.
+  document.documentElement.style.width = "420px";
+  const edge = (await button("Fenster schließen")).getBoundingClientRect().right;
+  if (edge > 420) throw new Error(`the title bar ends at ${edge} of 420 pixels`);
+  document.documentElement.style.width = "";
   await click("Vom System");
   await until("no title bar", () => !all(".title-bar").length);
   await visit("#/privat", "Noch keine privaten Nachrichten");
