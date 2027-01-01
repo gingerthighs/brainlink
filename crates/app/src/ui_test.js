@@ -75,8 +75,9 @@ async function run() {
   // Chat. Foreign text stays text.
   await visit("#/p/mein-spiel/chat", "Noch still hier");
   press(await type("Nachricht", "Hallo **zusammen** ✅ <img src=x onerror=alert(1)>"), "Enter");
-  await see("Hallo zusammen ✅ <img src=x onerror=alert(1)>");
-  if (document.querySelector(".thread img") || !document.querySelector(".thread strong")) throw new Error("message is not text");
+  // The list of topics shows it too, and sometimes earlier.
+  const message = await until("message", () => document.querySelector(".thread strong")?.closest("p"));
+  if (message.textContent !== "Hallo zusammen ✅ <img src=x onerror=alert(1)>" || document.querySelector(".thread img")) throw new Error(`message is not text: ${message.innerHTML}`);
   await type("Nachricht", "@a");
   await until("suggestion", () => all("[role=option]").some((e) => named(e).includes("@anna")));
   await type("Nachricht", "");

@@ -51,8 +51,13 @@ fn a_person_can_join_chat_write_notes_and_invite() {
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(dir.path().join("codex")).unwrap();
+    // Installed, the programs lie next to each other. Here they do not.
+    let near = program("brainlink").parent().unwrap().to_path_buf();
+    let others = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(near).chain(std::env::split_paths(&others))).unwrap();
     // SAFETY: no other test reads the environment.
     unsafe {
+        std::env::set_var("PATH", path);
         for (name, folder) in [
             ("BRAINLINK_DATA", "server"),
             ("BRAINLINK_HOME", "home"),
