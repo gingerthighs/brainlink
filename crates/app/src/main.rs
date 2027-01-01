@@ -9,6 +9,7 @@ mod bridge;
 mod link;
 #[cfg(debug_assertions)]
 mod serve;
+mod system;
 #[cfg(test)]
 mod ui_test;
 mod window;
@@ -28,6 +29,10 @@ fn main() {
                 std::thread::park();
             }
         }
-        place => window::run(if place.starts_with("#/") { place } else { "" }),
+        place => {
+            // After an update, the installer starts the new window like this.
+            system::prepare(place == "updated");
+            window::run(if place.starts_with("#/") { place } else { "" });
+        }
     }
 }

@@ -67,8 +67,9 @@ Name: "{userstartup}\BrainLink"; Filename: "{app}\brainlink-app.exe"; Parameters
 [Run]
 Filename: "{app}\brainlink.exe"; Parameters: "start"; Flags: runhidden
 Filename: "{app}\brainlink.exe"; Parameters: "setup"; Flags: runhidden; Tasks: agents
-Filename: "{app}\brainlink-app.exe"; Description: "{cm:Open}"; Flags: postinstall nowait skipifsilent
-Filename: "{app}\brainlink-app.exe"; Flags: nowait; Check: Relaunch
+; "updated" closes a window of the version before, which would stay otherwise.
+Filename: "{app}\brainlink-app.exe"; Parameters: "updated"; Description: "{cm:Open}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\brainlink-app.exe"; Parameters: "updated"; Flags: nowait; Check: Relaunch
 
 [UninstallRun]
 Filename: "{app}\brainlink.exe"; Parameters: "setup --remove"; Flags: runhidden; RunOnceId: "agents"
