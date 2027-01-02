@@ -32,7 +32,10 @@ pub fn status(client: &mut Option<Client>) -> Result<Status, String> {
 }
 
 fn connect() -> Result<Client, String> {
-    if let Ok(client) = Client::connect() {
+    // `start` also replaces a service that an update has left behind.
+    if let Ok(mut client) = Client::connect()
+        && !client.outdated().unwrap_or(false)
+    {
         return Ok(client);
     }
     let started = command().arg("start").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();

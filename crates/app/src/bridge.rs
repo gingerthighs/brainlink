@@ -78,7 +78,7 @@ impl Bridge {
                 let file = note(&link::status(client)?, project, path)?;
                 let content = req["content"].as_str().ok_or("text is missing")?;
                 let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, content));
-                saved.map_err(|e| format!("Nicht gespeichert: {e}"))?;
+                saved.map_err(|e| format!("Not saved: {e}"))?;
                 Ok(ok())
             }),
             "note_delete" => self.job(id, move |client| {

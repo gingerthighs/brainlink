@@ -183,7 +183,7 @@ impl Service {
         let sessions = self.sessions.lock().unwrap();
         let agents = self.agents.lock().unwrap();
         Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: own_version(),
             joined: self.net.joined(),
             connected: self.net.connected(),
             path,

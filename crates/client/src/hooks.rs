@@ -51,6 +51,10 @@ pub fn run(agent: &str, event: &str) -> i32 {
         "end" => LocalReq::SessionEnd { caller },
         _ => return 0,
     };
+    if event == "start" {
+        // A good moment to notice an update that nobody restarted the service for.
+        let _ = local::renew();
+    }
     let res = if matches!(req, LocalReq::Wait { .. }) { wait(&req) } else { local::call(&req).ok() };
     let Some(LocalRes::Text { text }) = res else { return 0 };
     if text.is_empty() {

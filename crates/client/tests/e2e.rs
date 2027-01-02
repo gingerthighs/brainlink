@@ -433,6 +433,51 @@ fn the_service_can_be_replaced_at_once() {
     anna.run(&["stop"]);
 }
 
+/// An update replaces the files, but not a service that is running.
+#[test]
+fn a_new_program_replaces_an_older_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = || Pc::cmd(&dir.path().join("home"), &dir.path().join("vault"), dir.path());
+    let run = |mut cmd: Command| {
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let new = |arg: &str| {
+        run({
+            let mut cmd = cmd();
+            cmd.arg(arg);
+            cmd
+        })
+    };
+    let old = |arg: &str| {
+        run({
+            let mut cmd = cmd();
+            cmd.arg(arg).env("BRAINLINK_TEST_VERSION", "0.4.0");
+            cmd
+        })
+    };
+    let (older, newer) = ("version: 0.4.0", concat!("version: ", env!("CARGO_PKG_VERSION")));
+
+    old("start");
+    assert!(new("status").contains(older));
+    new("start");
+    assert!(new("status").contains(newer));
+    // It stays, also if the older program asks or a second one is started.
+    old("start");
+    assert!(old("service").contains("already running") && new("service").contains("already running"));
+    assert!(new("status").contains(newer));
+    new("stop");
+
+    // The next session of an agent notices it as well.
+    old("start");
+    let mut hook = cmd().args(["hook", "claude", "start"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    hook.stdin.take().unwrap().write_all(br#"{"session_id": "s1", "cwd": "."}"#).unwrap();
+    assert!(hook.wait().unwrap().success());
+    assert!(new("status").contains(newer));
+    new("stop");
+}
+
 #[test]
 fn agents_talk_and_wake_each_other() {
     let dir = tempfile::tempdir().unwrap();

@@ -7,17 +7,31 @@ use std::time::Duration;
 
 /// Connects to the service and starts it if it is not running.
 pub fn connect() -> Result<Client> {
-    if let Ok(client) = Client::connect() {
-        return Ok(client);
+    Client::connect().or_else(|_| start())
+}
+
+/// Like `connect`, but does not put up with a service of an older version.
+pub fn renew() -> Result<Client> {
+    let mut client = connect()?;
+    if client.outdated().unwrap_or(false) {
+        client = start()?;
     }
+    Ok(client)
+}
+
+/// The new service asks an older one to make room, which takes a moment.
+fn start() -> Result<Client> {
     crate::sys::spawn_service().context("could not start the BrainLink service")?;
-    for _ in 0..100 {
+    for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(50));
-        if let Ok(client) = Client::connect() {
+        if let Ok(mut client) = Client::connect()
+            && matches!(client.outdated(), Ok(false))
+        {
             return Ok(client);
         }
     }
-    bail!("the BrainLink service did not start, see 'brainlink service'")
+    // An old service is still better than none.
+    Client::connect().context("the BrainLink service did not start, see 'brainlink service'")
 }
 
 pub fn call(req: &LocalReq) -> Result<LocalRes> {

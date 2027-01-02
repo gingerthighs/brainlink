@@ -4,7 +4,7 @@
 //! publishes for it. The actual work is left to the normal installer.
 
 use anyhow::{Context, Result, bail, ensure};
-use brainlink_proto::ipc;
+use brainlink_proto::{ipc, version};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -46,18 +46,11 @@ impl Release {
     }
 }
 
-/// Plain numbers such as 1.2.3. Anything else counts as older than everything.
-fn number(version: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = version.trim_start_matches('v').split('.').map(|p| p.parse().ok());
-    let found = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(found)
-}
-
 pub fn run(args: &[&str]) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let client = client()?;
     let release = runtime.block_on(latest(&client))?;
-    let newer = number(release.version()) > number(env!("CARGO_PKG_VERSION"));
+    let newer = version(release.version()) > version(env!("CARGO_PKG_VERSION"));
     match args {
         // For the app: nothing, or the new version and its page.
         ["--check"] => {
@@ -177,8 +170,15 @@ impl How {
                 if !matches!(done, Ok(true)) {
                     bail!("not installed. You can do it yourself: sudo pacman -U {}", file.display());
                 }
-                let _ = succeeds(Command::new("systemctl").args(["--user", "daemon-reload"]));
-                let _ = succeeds(Command::new("systemctl").args(["--user", "try-restart", "brainlink"]));
+                let systemctl =
+                    |args: &[&str]| succeeds(Command::new("systemctl").arg("--user").args(args)).unwrap_or(false);
+                systemctl(&["daemon-reload"]);
+                systemctl(&["try-restart", "brainlink"]);
+                // Systemd knows nothing of a service that an agent or the app
+                // has started. The new program replaces that one.
+                if !systemctl(&["is-active", "--quiet", "brainlink"]) {
+                    let _ = succeeds(Command::new("/usr/bin/brainlink").arg("start"));
+                }
             }
         }
         println!("Done. Agents that are running keep the old version until they are restarted.");
@@ -189,16 +189,6 @@ impl How {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert!(number("v0.10.0") > number("0.9.9"));
-        assert!(number("1.0.0") > number("0.99.99"));
-        for odd in ["", "1.2", "1.2.3.4", "1.2.3-beta", "latest"] {
-            assert!(number(odd).is_none() && number(odd) < number("0.0.0"), "{odd}");
-        }
-        assert!(number(env!("CARGO_PKG_VERSION")).is_some());
-    }
 
     #[test]
     fn finds_the_right_file() {

@@ -55,7 +55,7 @@ fn run(args: &[&str]) -> Result<()> {
         ["service"] => service()?,
         ["mcp"] => mcp::run(None)?,
         ["mcp", kind] => mcp::run(Some(kind.to_string()))?,
-        ["start"] => drop(local::connect()?),
+        ["start"] => drop(local::renew()?),
         ["update", rest @ ..] => update::run(rest)?,
         ["stop"] => {
             if let Ok(mut client) = ipc::Client::connect() {
@@ -127,6 +127,7 @@ fn status() -> Result<()> {
     let LocalRes::Status(s) = local::call(&LocalReq::Status)? else { bail!("unexpected answer") };
     if !s.joined {
         println!("Not connected to a server yet. Run: brainlink join CODE");
+        println!("version: {}", s.version);
         return Ok(());
     }
     let link = match (s.connected, s.rtt_ms) {
@@ -135,6 +136,7 @@ fn status() -> Result<()> {
         _ => "offline".into(),
     };
     println!("{} on {}: {link}", s.user, s.device);
+    println!("version: {}", s.version);
     println!("vault: {}", s.vault.display());
     for p in &s.projects {
         let members: Vec<&str> = p.members.iter().map(|m| m.0.as_str()).collect();
@@ -175,13 +177,28 @@ fn service_lock(patience: Duration, give_up: impl Fn() -> bool) -> Result<Option
     Ok(Some(lock))
 }
 
+/// Whether a running service is going to stay. One of an older version, as an
+/// update may leave it behind, is asked to make room.
+fn stays() -> bool {
+    let Ok(mut running) = ipc::Client::connect() else { return false };
+    match running.outdated() {
+        Ok(true) => {
+            let _ = running.call(&LocalReq::Shutdown);
+            false
+        }
+        Ok(false) => true,
+        // It is just closing its connections.
+        Err(_) => false,
+    }
+}
+
 fn service() -> Result<()> {
     let home = ipc::home();
     std::fs::create_dir_all(&home)?;
-    // An older service may just be closing its connections. One that still
-    // answers is going to stay.
-    let Some(_lock) = service_lock(Duration::from_secs(4), || ipc::Client::connect().is_ok())? else {
-        bail!("the service is already running");
+    let Some(_lock) = service_lock(Duration::from_secs(8), stays)? else {
+        // Not an error, or systemd would try again every few seconds.
+        eprintln!("the service is already running");
+        return Ok(());
     };
     // One thread is plenty for a handful of agents.
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {

@@ -223,6 +223,13 @@ impl Client {
         self.send(req)?;
         self.recv()
     }
+
+    /// Whether the service is older than this program. An update replaces the
+    /// files, but a service that is running keeps running.
+    pub fn outdated(&mut self) -> std::io::Result<bool> {
+        let LocalRes::Status(status) = self.call(&LocalReq::Status)? else { return Ok(false) };
+        Ok(crate::version(&status.version) < crate::version(&crate::own_version()))
+    }
 }
 
 #[cfg(windows)]
